@@ -86,7 +86,7 @@ func main() {
 			core.ProfileGoroutines,
 		},
 		InitialState:    core.ProfilingEnabled,
-		MemoryLimitMB:   50, // Set memory limit to 50MB
+		MemoryLimitMB:   500, // Do not start profiling above 500 MB of process memory (0 = no limit)
 		EnableTLS:       true, // Enable TLS for secure communication
 		SkipTLSVerify:   false, // Don't skip TLS verification in production
 	}
@@ -122,7 +122,7 @@ The library provides extensive configuration options:
 - `Tags`: Key-value pairs for tagging profile data
 - `ProfileTypes`: Types of profiles to collect (CPU, memory, goroutines, etc.)
 - `InitialState`: Whether profiling starts enabled or disabled
-- `MemoryLimitMB`: Memory usage limit in MB
+- `MemoryLimitMB`: Refuse to start profiling when the process already uses more than this many MB of memory (as reported by the Go runtime, `MemStats.Sys`). 0 means no limit. Nothing is defaulted for you: the pprof and Pyroscope backends use the config exactly as given
 - `LogLevel`: Logging level
 - `Timeout`: Timeout for profiler operations
 - `EnableTLS`: Enable TLS for server communication

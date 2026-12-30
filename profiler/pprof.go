@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"dario.cat/mergo"
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
 	"github.com/wasilak/profilego/internal/memory"
@@ -26,20 +25,8 @@ type PprofProfiler struct {
 
 // NewPprofProfiler creates a new pprof profiler
 func NewPprofProfiler(cfg config.Config) (*PprofProfiler, error) {
-	// Start with defaults
-	finalConfig := config.DefaultConfig
-
-	// Then merge provided config values (they take precedence)
-	err := mergo.Merge(&finalConfig, cfg, mergo.WithOverride)
-	if err != nil {
-		return nil, err
-	}
-
-	pp := &PprofProfiler{
-		config: finalConfig,
-	}
-
-	return pp, nil
+	// Use the config as-is, like NewPyroscopeProfiler: defaults belong to the caller.
+	return &PprofProfiler{config: cfg}, nil
 }
 
 // Name returns the profiler's identifier

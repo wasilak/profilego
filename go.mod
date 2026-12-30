@@ -3,7 +3,6 @@ module github.com/wasilak/profilego
 go 1.27.5
 
 require (
-	dario.cat/mergo v1.1.0
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/grafana/otel-profiling-go v0.7.0
 	github.com/grafana/pyroscope-go v1.5.0

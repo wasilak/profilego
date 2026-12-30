@@ -34,22 +34,52 @@ func TestNewPprofProfiler(t *testing.T) {
 	}
 }
 
-func TestNewPprofProfilerMergesDefaults(t *testing.T) {
+// The profiler uses the config it is given, like the Pyroscope profiler. Defaults are not merged in:
+// a default memory limit of 50 MB, compared with the memory of the whole process, would stop most
+// applications from starting it.
+func TestNewPprofProfilerUsesConfigAsIs(t *testing.T) {
 	t.Parallel()
 
-	p, err := NewPprofProfiler(config.Config{ApplicationName: "merge-app"})
+	p, err := NewPprofProfiler(config.Config{ApplicationName: "as-is-app"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.config.MemoryLimitMB != config.DefaultConfig.MemoryLimitMB {
-		t.Errorf("MemoryLimitMB = %d, want default %d", p.config.MemoryLimitMB, config.DefaultConfig.MemoryLimitMB)
+	if p.config.MemoryLimitMB != 0 {
+		t.Errorf("MemoryLimitMB = %d, want 0 (no limit)", p.config.MemoryLimitMB)
 	}
-	if len(p.config.ProfileTypes) != len(config.DefaultConfig.ProfileTypes) {
-		t.Errorf("ProfileTypes = %d, want default %d", len(p.config.ProfileTypes), len(config.DefaultConfig.ProfileTypes))
+	if len(p.config.ProfileTypes) != 0 {
+		t.Errorf("ProfileTypes = %v, want none", p.config.ProfileTypes)
 	}
-	if p.config.ApplicationName != "merge-app" {
-		t.Errorf("ApplicationName not overridden: %q", p.config.ApplicationName)
+	if p.config.ApplicationName != "as-is-app" {
+		t.Errorf("ApplicationName = %q", p.config.ApplicationName)
 	}
+}
+
+// Without a configured limit, Start must not refuse because the process is big.
+func TestPprofProfilerStartWithoutLimitIgnoresProcessSize(t *testing.T) {
+	ballast := make([]byte, 80<<20)
+	for i := 0; i < len(ballast); i += 4096 {
+		ballast[i] = 1 // touch the pages so the memory is really taken
+	}
+	t.Cleanup(func() { runtime.KeepAlive(ballast) })
+
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	if m.Sys < 60<<20 {
+		t.Skipf("process memory is only %d MB, cannot test a big process", m.Sys>>20)
+	}
+
+	p, err := NewPprofProfiler(config.Config{
+		ApplicationName: "big-process",
+		ProfileTypes:    []core.ProfileType{core.ProfileGoroutines},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Start(t.Context()); err != nil {
+		t.Fatalf("Start refused although no memory limit is set: %v", err)
+	}
+	t.Cleanup(func() { _ = p.Stop(t.Context()) })
 }
 
 // Runtime profiling is process-global, so these tests must not run in parallel.
