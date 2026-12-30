@@ -44,6 +44,10 @@ type Config struct {
 	// TLSKeyPath specifies path to TLS key file
 	TLSKeyPath string `json:"tls_key_path" env:"PROFILEGO_TLS_KEY_PATH"`
 
+	// TLSCAPath specifies a PEM file with the CA certificate(s) that verify the server.
+	// When empty, the system roots are used. Ignored when SkipTLSVerify is true.
+	TLSCAPath string `json:"tls_ca_path" env:"PROFILEGO_TLS_CA_PATH"`
+
 	// SkipTLSVerify specifies whether to skip TLS verification
 	SkipTLSVerify bool `json:"skip_tls_verify" env:"PROFILEGO_SKIP_TLS_VERIFY"`
 

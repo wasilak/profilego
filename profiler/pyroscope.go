@@ -3,11 +3,13 @@ package profiler
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 
@@ -97,9 +99,21 @@ func applyTLSScheme(original, formatted string) (string, error) {
 }
 
 // newTLSClient builds the HTTP client for EnableTLS: SkipTLSVerify disables certificate
-// verification, TLSCertPath and TLSKeyPath set a client certificate (mutual TLS).
+// verification, TLSCAPath sets the CA that verifies the server, TLSCertPath and TLSKeyPath
+// set a client certificate (mutual TLS).
 func newTLSClient(cfg config.Config) (*http.Client, error) {
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: cfg.SkipTLSVerify} //nolint:gosec // opt-in via SkipTLSVerify
+	if cfg.TLSCAPath != "" {
+		caPEM, err := os.ReadFile(cfg.TLSCAPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read TLS CA file: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caPEM) {
+			return nil, fmt.Errorf("TLS CA file %q contains no PEM certificates", cfg.TLSCAPath)
+		}
+		tlsCfg.RootCAs = pool
+	}
 	if cfg.TLSCertPath != "" || cfg.TLSKeyPath != "" {
 		if cfg.TLSCertPath == "" || cfg.TLSKeyPath == "" {
 			return nil, errors.New("TLSCertPath and TLSKeyPath must be set together")

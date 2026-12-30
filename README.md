@@ -126,6 +126,7 @@ The library provides extensive configuration options:
 - `LogLevel`: Logging level
 - `Timeout`: Timeout for profiler operations
 - `EnableTLS`: Use HTTPS for the Pyroscope server. A `host:port` address gets `https://`; an explicit `http://` address with `EnableTLS` is rejected. Ignored by the pprof backend
+- `TLSCAPath`: PEM file with the CA certificate(s) that verify the server. Empty means the system roots; ignored with `SkipTLSVerify`; used only with `EnableTLS`
 - `TLSCertPath`, `TLSKeyPath`: Client certificate and key (mutual TLS). Set both or neither; used only with `EnableTLS`
 - `SkipTLSVerify`: Skip verification of the server certificate (not recommended for production; used only with `EnableTLS`)
 
@@ -164,6 +165,7 @@ TLS support is available for secure communication:
 // Enable TLS for secure communication
 newConfig.EnableTLS = true
 newConfig.SkipTLSVerify = false // Only set to true for development
+newConfig.TLSCAPath = "/path/to/ca.pem" // optional CA for a private server certificate
 newConfig.TLSCertPath = "/path/to/client-cert.pem" // optional client certificate (mutual TLS)
 newConfig.TLSKeyPath = "/path/to/client-key.pem"
 ```
