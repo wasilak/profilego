@@ -45,8 +45,9 @@ func TestPyroscopeProfilerAgainstRealServer(t *testing.T) {
 		t.Fatalf("Stop: %v", err)
 	}
 
-	// Ingestion is asynchronous: wait until the server lists the application.
-	deadline := time.Now().Add(60 * time.Second)
+	// Ingestion is asynchronous. A fresh Pyroscope v2 server lists the application only about a
+	// minute after the upload ("no v2 data ingested for tenant" until then), so allow for that.
+	deadline := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(deadline) {
 		if names := serviceNames(t, addr); strings.Contains(names, app) {
 			return
