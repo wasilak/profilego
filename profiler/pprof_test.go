@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -184,13 +185,21 @@ func TestPprofProfilerStartStopStartStop(t *testing.T) {
 	})
 }
 
-func openFDs(t *testing.T) int {
+// openFilesWithSuffix counts open file descriptors that point at a path ending in suffix.
+// It relies on /proc/self/fd, so it skips on systems without it.
+func openFilesWithSuffix(t *testing.T, suffix string) int {
 	t.Helper()
-	entries, err := os.ReadDir("/dev/fd")
+	entries, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		t.Skipf("cannot list open file descriptors: %v", err)
 	}
-	return len(entries)
+	n := 0
+	for _, e := range entries {
+		if target, err := os.Readlink("/proc/self/fd/" + e.Name()); err == nil && strings.HasSuffix(target, suffix) {
+			n++
+		}
+	}
+	return n
 }
 
 func TestPprofProfilerCPUFileClosed(t *testing.T) {
@@ -237,7 +246,6 @@ func TestPprofProfilerCPUFileClosed(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = first.Stop(t.Context()) })
 
-		before := openFDs(t)
 		second := newCPU("second")
 		if err := second.Start(t.Context()); err == nil {
 			_ = second.Stop(t.Context())
@@ -246,8 +254,8 @@ func TestPprofProfilerCPUFileClosed(t *testing.T) {
 		if second.IsRunning() {
 			t.Error("must not be running after failed Start")
 		}
-		if after := openFDs(t); after != before {
-			t.Errorf("open file descriptors = %d, want %d (CPU profile file leaked)", after, before)
+		if n := openFilesWithSuffix(t, "second_cpu.pprof"); n != 0 {
+			t.Errorf("%d descriptors still point at second_cpu.pprof (CPU profile file leaked)", n)
 		}
 	})
 }
