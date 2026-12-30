@@ -246,3 +246,24 @@ func TestPyroscopeUploadsOnStop(t *testing.T) {
 		t.Error("no profile was uploaded to /ingest")
 	}
 }
+
+type ctxKey struct{}
+
+// A context passed to Stop is for the shutdown only. It must not replace the one from InitWithConfig.
+func TestStopDoesNotReplaceContext(t *testing.T) {
+	resetGlobals(t)
+
+	initCtx := context.WithValue(t.Context(), ctxKey{}, "init")
+	if _, err := InitWithConfig(initCtx, config.Config{ApplicationName: "ctx-app", Backend: core.PprofBackend}); err != nil {
+		t.Fatal(err)
+	}
+
+	stopCtx := context.WithValue(t.Context(), ctxKey{}, "stop")
+	if err := Stop(stopCtx); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := Context().Value(ctxKey{}); got != "init" {
+		t.Errorf("Context() carries %v after Stop(ctx), want the context from InitWithConfig", got)
+	}
+}

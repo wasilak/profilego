@@ -95,12 +95,18 @@ func (pm *ProfilerManager) Start() error {
 
 // Stop stops all managed profilers
 func (pm *ProfilerManager) Stop() error {
+	return pm.StopWithContext(pm.ctx)
+}
+
+// StopWithContext stops all managed profilers, handing ctx to each of them for the shutdown.
+// It cancels the manager's own context afterwards, like Stop.
+func (pm *ProfilerManager) StopWithContext(ctx context.Context) error {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
 
 	var lastErr error
 	for name, profiler := range pm.profilers {
-		if err := profiler.Stop(pm.ctx); err != nil {
+		if err := profiler.Stop(ctx); err != nil {
 			lastErr = &ManagerError{Operation: "Stop", Message: "failed to stop profiler " + name + ": " + err.Error()}
 		}
 	}

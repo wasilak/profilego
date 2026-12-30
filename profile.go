@@ -144,12 +144,12 @@ func InitWithConfig(ctx context.Context, cfg config.Config) (context.Context, er
 }
 
 // Stop stops profiling gracefully
-// If ctx is provided, it's used for shutdown operations; otherwise the global context is used
+// If ctx is provided, it's used for the shutdown operations. It does not replace the context
+// returned by Context().
 func Stop(ctx ...context.Context) error {
 	if profilerManager != nil {
-		// If a context is provided, use it; otherwise use the global context
 		if len(ctx) > 0 && ctx[0] != nil {
-			globalContext = ctx[0]
+			return profilerManager.StopWithContext(ctx[0])
 		}
 		return profilerManager.Stop()
 	}
@@ -157,7 +157,7 @@ func Stop(ctx ...context.Context) error {
 }
 
 // Context returns the context the profiler was initialised with.
-// Stop does not cancel it. If a context is passed to Stop, that one is returned from then on.
+// Stop does not cancel or replace it.
 func Context() context.Context {
 	if globalContext != nil {
 		return globalContext

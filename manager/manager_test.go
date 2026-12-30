@@ -19,6 +19,7 @@ type fakeProfiler struct {
 	paused   bool
 	startErr error
 	stopErr  error
+	stopCtx  context.Context // the context the last Stop call got
 }
 
 func (f *fakeProfiler) Start(context.Context) error {
@@ -31,9 +32,10 @@ func (f *fakeProfiler) Start(context.Context) error {
 	return nil
 }
 
-func (f *fakeProfiler) Stop(context.Context) error {
+func (f *fakeProfiler) Stop(ctx context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.stopCtx = ctx
 	if f.stopErr != nil {
 		return f.stopErr
 	}
@@ -260,5 +262,44 @@ func TestConcurrentAccess(t *testing.T) {
 
 	if got := len(m.profilers); got != 11 {
 		t.Errorf("got %d profilers, want 11", got)
+	}
+}
+
+type ctxKey struct{}
+
+// The context given to StopWithContext is the one the profilers shut down with.
+func TestStopWithContextPassesContextToProfilers(t *testing.T) {
+	pm := NewProfilerManager(config.Config{ApplicationName: "app", Backend: core.PprofBackend})
+	fp := &fakeProfiler{name: "fake"}
+	if err := pm.AddProfiler(fp); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.WithValue(t.Context(), ctxKey{}, "shutdown")
+	if err := pm.StopWithContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := fp.stopCtx.Value(ctxKey{}); got != "shutdown" {
+		t.Errorf("profiler Stop got a context without the caller's value: %v", got)
+	}
+	if pm.IsRunning() {
+		t.Error("still running after StopWithContext")
+	}
+}
+
+// Stop without a context keeps working and gives the profilers a usable context.
+func TestStopWithoutContext(t *testing.T) {
+	pm := NewProfilerManager(config.Config{ApplicationName: "app", Backend: core.PprofBackend})
+	fp := &fakeProfiler{name: "fake"}
+	if err := pm.AddProfiler(fp); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := pm.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if fp.stopCtx == nil {
+		t.Error("profiler Stop got a nil context")
 	}
 }
