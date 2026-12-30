@@ -5,7 +5,10 @@ import (
 	"time"
 )
 
-// Config holds the configuration for profiling
+// Config holds the configuration for profiling.
+//
+// The `env` struct tags name environment variables, but profilego does not read them. Fill the
+// struct yourself, or use a library that understands the tags.
 type Config struct {
 	// ApplicationName specifies the name of the application being profiled
 	ApplicationName string `json:"application_name" env:"PROFILEGO_APP_NAME"`

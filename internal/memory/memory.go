@@ -7,7 +7,10 @@ import (
 	"time"
 )
 
-// MemoryMonitor provides memory monitoring capabilities
+// MemoryMonitor provides memory monitoring capabilities.
+//
+// Nothing in profilego uses it: Start checks the limit once with CheckMemoryLimit. It is kept
+// for compatibility and covered by tests only.
 type MemoryMonitor struct {
 	mu         sync.RWMutex
 	limitMB    int64
