@@ -122,13 +122,12 @@ The library provides extensive configuration options:
 - `Tags`: Key-value pairs for tagging profile data
 - `ProfileTypes`: Types of profiles to collect (CPU, memory, goroutines, etc.)
 - `InitialState`: Whether profiling starts enabled or disabled
-- `MemoryLimitMB`: Refuse to start profiling when the process already uses more than this many MB of memory (as reported by the Go runtime, `MemStats.Sys`). 0 means no limit. Nothing is defaulted for you: the pprof and Pyroscope backends use the config exactly as given
+- `MemoryLimitMB`: Refuse to start profiling when the process already uses more than this many MB of memory (as reported by the Go runtime, `MemStats.Sys`, which does not shrink when the program frees memory). 0 means no limit. Nothing is defaulted for you: the pprof and Pyroscope backends use the config exactly as given
 - `LogLevel`: Logging level
 - `Timeout`: Timeout for profiler operations
-- `EnableTLS`: Enable TLS for server communication
-- `TLSCertPath`: Path to TLS certificate file
-- `TLSKeyPath`: Path to TLS key file
-- `SkipTLSVerify`: Skip TLS verification (not recommended for production)
+- `EnableTLS`: Use HTTPS for the Pyroscope server. A `host:port` address gets `https://`; an explicit `http://` address with `EnableTLS` is rejected. Ignored by the pprof backend
+- `TLSCertPath`, `TLSKeyPath`: Client certificate and key (mutual TLS). Set both or neither; used only with `EnableTLS`
+- `SkipTLSVerify`: Skip verification of the server certificate (not recommended for production; used only with `EnableTLS`)
 
 ## Supported Profile Types
 
@@ -165,8 +164,8 @@ TLS support is available for secure communication:
 // Enable TLS for secure communication
 newConfig.EnableTLS = true
 newConfig.SkipTLSVerify = false // Only set to true for development
-newConfig.TLSCertPath = "/path/to/cert.pem"
-newConfig.TLSKeyPath = "/path/to/key.pem"
+newConfig.TLSCertPath = "/path/to/client-cert.pem" // optional client certificate (mutual TLS)
+newConfig.TLSKeyPath = "/path/to/client-key.pem"
 ```
 
 ## Thread Safety
