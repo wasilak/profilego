@@ -20,20 +20,21 @@ import (
 // If profiler is not initialized, returns an error.
 // If backend is not Pyroscope, returns the original provider unchanged.
 func WrapTracerProvider(ctx context.Context, tp trace.TracerProvider) (trace.TracerProvider, error) {
-	if profilerManager == nil {
+	pm := currentManager()
+	if pm == nil {
 		return nil, fmt.Errorf("profiler not initialized - call InitWithConfig first")
 	}
 
 	// Only wrap for Pyroscope backend
-	if profilerManager.Backend() != core.PyroscopeBackend {
+	if pm.Backend() != core.PyroscopeBackend {
 		return tp, nil // Other backends don't need wrapping
 	}
 
 	// Wrap with Pyroscope OTel integration
 	wrappedTP := otelpyroscope.NewTracerProvider(
 		tp,
-		otelpyroscope.WithAppName(profilerManager.AppName()),
-		otelpyroscope.WithPyroscopeURL(profilerManager.ServerAddress()),
+		otelpyroscope.WithAppName(pm.AppName()),
+		otelpyroscope.WithPyroscopeURL(pm.ServerAddress()),
 	)
 
 	return wrappedTP, nil

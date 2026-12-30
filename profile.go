@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 
 	"github.com/go-playground/validator/v10"
 
@@ -81,9 +82,31 @@ var globalTagger core.Tagger
 // globalContext is the context used throughout the profiler lifecycle
 var globalContext context.Context
 
+// stateMu guards profilerManager, globalTagger and globalContext. Take it only to read or swap
+// them, never while calling into the manager or the tagger.
+var stateMu sync.RWMutex
+
+// initMu serialises InitWithConfig calls.
+var initMu sync.Mutex
+
+func currentManager() *manager.ProfilerManager {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	return profilerManager
+}
+
+func currentTagger() core.Tagger {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	return globalTagger
+}
+
 // InitWithConfig initializes profiling with the new configuration format.
 // If ctx is nil, context.Background() is used.
 // Returns the context used by the profiler for use throughout the application.
+// A call that fails before the new profiler is built (invalid configuration) leaves the
+// previous profiler, tagger and context in place and running. A call that fails while
+// starting the new profiler has already stopped the previous one, which stays installed.
 func InitWithConfig(ctx context.Context, cfg config.Config) (context.Context, error) {
 	// Use the configuration as provided by the user
 	// If they want defaults, they should provide them explicitly
@@ -91,47 +114,42 @@ func InitWithConfig(ctx context.Context, cfg config.Config) (context.Context, er
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	globalContext = ctx
+
+	initMu.Lock()
+	defer initMu.Unlock()
+
+	var tagger core.Tagger
+	switch cfg.Backend {
+	case core.PyroscopeBackend:
+		tagger = profiler_pkg.NewPyroscopeTagger()
+	case core.PprofBackend:
+		tagger = profiler_pkg.NewPprofTagger()
+	default:
+		return nil, errors.New("unsupported backend type: " + string(cfg.Backend))
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
 
 	// A previous Init left running profilers behind. Stop them first: some, like the CPU profile,
 	// can only run once per process, so the new profiler could not start.
-	if profilerManager != nil {
-		if err := profilerManager.Stop(); err != nil {
+	if previous := currentManager(); previous != nil {
+		if err := previous.Stop(); err != nil {
 			slog.WarnContext(ctx, "failed to stop the previous profiler", slog.Any("error", err))
 		}
 	}
 
-	profilerManager = manager.NewProfilerManager(cfg)
-
-	// Create and add the appropriate profiler
-	var profiler core.Profiler
-	var err error
-	switch cfg.Backend {
-	case core.PyroscopeBackend:
-		profiler, err = profiler_pkg.NewPyroscopeProfiler(cfg)
-		if err != nil {
-			return nil, err
-		}
-		// Initialize the global tagger for Pyroscope
-		globalTagger = profiler_pkg.NewPyroscopeTagger()
-	case core.PprofBackend:
-		profiler, err = profiler_pkg.NewPprofProfiler(cfg)
-		if err != nil {
-			return nil, err
-		}
-		// Initialize the global tagger for pprof
-		globalTagger = profiler_pkg.NewPprofTagger()
-	default:
-		return nil, errors.New("unsupported backend type: " + string(cfg.Backend))
-	}
-
-	if err := profilerManager.AddProfiler(profiler); err != nil {
+	// Init creates the profiler for cfg.Backend itself.
+	newManager := manager.NewProfilerManager(cfg)
+	if err := newManager.Init(); err != nil {
 		return nil, err
 	}
 
-	if err := profilerManager.Init(); err != nil {
-		return nil, err
-	}
+	stateMu.Lock()
+	profilerManager = newManager
+	globalTagger = tagger
+	globalContext = ctx
+	stateMu.Unlock()
 
 	// Wrap and register OTel TracerProvider if provided and using Pyroscope backend
 	if cfg.OTelTracerProvider != nil && cfg.Backend == core.PyroscopeBackend {
@@ -140,18 +158,18 @@ func InitWithConfig(ctx context.Context, cfg config.Config) (context.Context, er
 		}
 	}
 
-	return globalContext, nil
+	return ctx, nil
 }
 
 // Stop stops profiling gracefully
 // If ctx is provided, it's used for the shutdown operations. It does not replace the context
 // returned by Context().
 func Stop(ctx ...context.Context) error {
-	if profilerManager != nil {
+	if m := currentManager(); m != nil {
 		if len(ctx) > 0 && ctx[0] != nil {
-			return profilerManager.StopWithContext(ctx[0])
+			return m.StopWithContext(ctx[0])
 		}
-		return profilerManager.Stop()
+		return m.Stop()
 	}
 	return nil
 }
@@ -159,6 +177,8 @@ func Stop(ctx ...context.Context) error {
 // Context returns the context the profiler was initialised with.
 // Stop does not cancel or replace it.
 func Context() context.Context {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
 	if globalContext != nil {
 		return globalContext
 	}
@@ -167,16 +187,16 @@ func Context() context.Context {
 
 // IsRunning returns whether profiling is currently active
 func IsRunning() bool {
-	if profilerManager != nil {
-		return profilerManager.IsRunning()
+	if m := currentManager(); m != nil {
+		return m.IsRunning()
 	}
 	return false
 }
 
 // Start profiling if not already running
 func Start() error {
-	if profilerManager != nil {
-		return profilerManager.Start()
+	if m := currentManager(); m != nil {
+		return m.Start()
 	}
 	return errors.New("profiler not initialized")
 }
@@ -184,10 +204,11 @@ func Start() error {
 // AddTag adds a key-value pair tag to the current profiling context
 // This is a no-op for pprof backend as it doesn't support runtime tagging
 func AddTag(key, value string) error {
-	if globalTagger == nil {
+	tagger := currentTagger()
+	if tagger == nil {
 		return errors.New("profiler not initialized")
 	}
-	return globalTagger.AddTag(key, value)
+	return tagger.AddTag(key, value)
 }
 
 // TagWrapper executes a function with additional profiling tags
@@ -196,11 +217,12 @@ func AddTag(key, value string) error {
 // For pprof backend, this simply executes the function without adding tags
 // If ctx is nil, the global profiler context is used
 func TagWrapper(ctx context.Context, key, value string, fn func(context.Context) error) error {
-	if globalTagger == nil {
+	tagger := currentTagger()
+	if tagger == nil {
 		return errors.New("profiler not initialized")
 	}
 	if ctx == nil {
 		ctx = Context()
 	}
-	return globalTagger.TagWrapper(ctx, key, value, fn)
+	return tagger.TagWrapper(ctx, key, value, fn)
 }

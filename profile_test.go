@@ -6,9 +6,12 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
@@ -265,5 +268,75 @@ func TestStopDoesNotReplaceContext(t *testing.T) {
 
 	if got := Context().Value(ctxKey{}); got != "init" {
 		t.Errorf("Context() carries %v after Stop(ctx), want the context from InitWithConfig", got)
+	}
+}
+
+// The package globals are read by many public functions; the README promises they are safe
+// to call concurrently with InitWithConfig. Run with -race.
+func TestConcurrentInitAndReaders(t *testing.T) {
+	resetGlobals(t)
+	t.Chdir(t.TempDir())
+	t.Cleanup(func() { _ = Stop(context.Background()) })
+
+	cfg := config.Config{
+		ApplicationName: "concurrent",
+		Backend:         core.PprofBackend,
+		InitialState:    core.ProfilingDisabled,
+	}
+
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				_ = Context()
+				_ = IsRunning()
+				_ = AddTag("k", "v")
+				_ = Start()
+				_, _ = WrapTracerProvider(context.Background(), noop.NewTracerProvider())
+			}
+		})
+	}
+	for range 20 {
+		if _, err := InitWithConfig(t.Context(), cfg); err != nil {
+			t.Fatalf("InitWithConfig: %v", err)
+		}
+	}
+	close(done)
+	wg.Wait()
+}
+
+// A failed InitWithConfig must not replace the context, tagger or manager of a working setup.
+func TestInitWithConfigFailureKeepsState(t *testing.T) {
+	resetGlobals(t)
+	t.Chdir(t.TempDir())
+	t.Cleanup(func() { _ = Stop(context.Background()) })
+
+	type ctxKey struct{}
+	first := context.WithValue(t.Context(), ctxKey{}, 1)
+	good := config.Config{ApplicationName: "keep", Backend: core.PprofBackend, InitialState: core.ProfilingEnabled, ProfileTypes: []core.ProfileType{core.ProfileGoroutines}}
+	if _, err := InitWithConfig(first, good); err != nil {
+		t.Fatal(err)
+	}
+	manager, tagger := profilerManager, globalTagger
+
+	second := context.WithValue(t.Context(), ctxKey{}, 2)
+	if _, err := InitWithConfig(second, config.Config{ApplicationName: "bad", Backend: "nope"}); err == nil {
+		t.Fatal("expected error")
+	}
+
+	if Context() != first {
+		t.Error("failed init replaced the global context")
+	}
+	if profilerManager != manager || globalTagger != tagger {
+		t.Error("failed init replaced the manager or tagger")
+	}
+	if !IsRunning() {
+		t.Error("failed init stopped the previous, working profiler")
 	}
 }
