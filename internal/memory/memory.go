@@ -116,8 +116,8 @@ func (mm *MemoryMonitor) monitorLoop() {
 func getCurrentMemoryUsage() uint64 {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	// Using Sys as a representation of the memory reserved from the system
-	return m.Sys
+	// HeapAlloc is the live heap. Sys never shrinks, so it would count memory the program already freed.
+	return m.HeapAlloc
 }
 
 // CheckMemoryLimit returns an error if the live heap (MemStats.HeapAlloc) exceeds the limit.

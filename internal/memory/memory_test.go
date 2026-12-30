@@ -126,3 +126,20 @@ func TestCheckMemoryLimitIgnoresFreedMemory(t *testing.T) {
 		t.Fatalf("CheckMemoryLimit(100) after freeing 120 MB: %v", err)
 	}
 }
+
+// MemoryMonitor must use the same measure as CheckMemoryLimit: freed memory does not count.
+func TestMemoryMonitorIgnoresFreedMemory(t *testing.T) {
+	ballast := make([]byte, 120<<20)
+	for i := 0; i < len(ballast); i += 4096 {
+		ballast[i] = 1
+	}
+	runtime.KeepAlive(ballast)
+	ballast = nil
+	runtime.GC()
+	debug.FreeOSMemory()
+
+	mm := NewMemoryMonitor(100)
+	if !mm.IsWithinLimit() {
+		t.Fatalf("monitor reports %.1f MB, over the 100 MB limit, after freeing 120 MB", mm.GetMemoryUsage())
+	}
+}
