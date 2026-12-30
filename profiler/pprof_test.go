@@ -347,4 +347,30 @@ func TestPprofProfilerStartErrors(t *testing.T) {
 			t.Fatal("expected error creating CPU profile file")
 		}
 	})
+
+	t.Run("application name must not leave the working directory", func(t *testing.T) {
+		parent := t.TempDir()
+		work := filepath.Join(parent, "work")
+		if err := os.Mkdir(work, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(work)
+		for _, name := range []string{"../escape", "sub/app"} {
+			p, _ := NewPprofProfiler(config.Config{
+				ApplicationName: name,
+				MemoryLimitMB:   noMemoryLimit,
+				ProfileTypes:    []core.ProfileType{core.ProfileCPU},
+			})
+			err := p.Start(t.Context())
+			if err == nil {
+				_ = p.Stop(t.Context())
+			}
+			if err == nil || !strings.Contains(err.Error(), "application name") {
+				t.Errorf("name %q: err = %v, want application name error", name, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(parent, "escape_cpu.pprof")); err == nil {
+			t.Error("CPU profile was written outside the working directory")
+		}
+	})
 }

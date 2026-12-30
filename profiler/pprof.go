@@ -2,10 +2,13 @@ package profiler
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"strings"
 	"sync"
 	"time"
 
@@ -54,6 +57,10 @@ func (pp *PprofProfiler) Start(ctx context.Context) error {
 	for _, profileType := range pp.config.ProfileTypes {
 		switch profileType {
 		case core.ProfileCPU:
+			// The name becomes a file name in the working directory: no path parts.
+			if strings.ContainsAny(pp.config.ApplicationName, "/"+string(filepath.Separator)) {
+				return fmt.Errorf("application name %q must not contain path separators", pp.config.ApplicationName)
+			}
 			f, err := os.Create(pp.config.ApplicationName + "_cpu.pprof")
 			if err != nil {
 				return err

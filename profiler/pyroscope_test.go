@@ -2,11 +2,15 @@ package profiler
 
 import (
 	"bytes"
+	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
@@ -228,19 +232,75 @@ func TestPyroscopeProfilerStartErrors(t *testing.T) {
 	})
 }
 
-func TestPyroscopeProfilerTLSFlagsAccepted(t *testing.T) {
-	srv := newIngestServer(t)
-	p, _ := NewPyroscopeProfiler(config.Config{
-		ApplicationName: "tls-app",
-		ServerAddress:   srv.URL,
-		EnableTLS:       true,
-		SkipTLSVerify:   true,
-		ProfileTypes:    []core.ProfileType{core.ProfileGoroutines},
-	})
+func newTLSIngestServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/ingest") {
+			hits.Add(1)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	// the self-signed server logs handshake failures to stderr
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	t.Cleanup(srv.Close)
+	return srv, &hits
+}
+
+func runTLSProfiler(t *testing.T, cfg config.Config) error {
+	t.Helper()
+	cfg.ApplicationName = "tls-app"
+	cfg.ProfileTypes = []core.ProfileType{core.ProfileCPU} // Flush hangs in pyroscope-go without the CPU collector
+	p, _ := NewPyroscopeProfiler(cfg)
 	if err := p.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
+		return err
 	}
-	if err := p.Stop(t.Context()); err != nil {
-		t.Fatalf("Stop: %v", err)
+	p.profiler.Flush(false) // upload now instead of waiting for the upload interval
+	return p.Stop(t.Context())
+}
+
+func TestPyroscopeProfilerTLSSkipVerifyReachesServer(t *testing.T) {
+	srv, hits := newTLSIngestServer(t)
+	// bare host:port + EnableTLS must use https://
+	addr := strings.TrimPrefix(srv.URL, "https://")
+	if err := runTLSProfiler(t, config.Config{ServerAddress: addr, EnableTLS: true, SkipTLSVerify: true}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for hits.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if hits.Load() == 0 {
+		t.Fatal("profiler never reached /ingest over TLS")
+	}
+}
+
+func TestPyroscopeProfilerTLSVerifyRejectsSelfSigned(t *testing.T) {
+	srv, hits := newTLSIngestServer(t)
+	if err := runTLSProfiler(t, config.Config{ServerAddress: srv.URL, EnableTLS: true}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if hits.Load() != 0 {
+		t.Fatalf("self-signed server was reached %d times without SkipTLSVerify", hits.Load())
+	}
+}
+
+func TestPyroscopeProfilerTLSConfigErrors(t *testing.T) {
+	srv := newIngestServer(t)
+	tests := []struct {
+		name string
+		cfg  config.Config
+	}{
+		{"explicit http with EnableTLS", config.Config{ServerAddress: srv.URL, EnableTLS: true}},
+		{"cert without key", config.Config{ServerAddress: "https://x", EnableTLS: true, TLSCertPath: "cert.pem"}},
+		{"unreadable key pair", config.Config{ServerAddress: "https://x", EnableTLS: true, TLSCertPath: "/nope/c.pem", TLSKeyPath: "/nope/k.pem"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := runTLSProfiler(t, tc.cfg); err == nil {
+				t.Fatal("expected error")
+			}
+		})
 	}
 }

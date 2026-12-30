@@ -2,9 +2,11 @@ package profiler
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -82,6 +84,37 @@ func formatServerAddressAsURL(serverAddress string) (string, error) {
 	return serverAddress, fmt.Errorf("failed to format server address as URL: %s", serverAddress)
 }
 
+// applyTLSScheme makes EnableTLS use https. A bare host:port gets https://; an explicit http://
+// address contradicts EnableTLS and is rejected instead of silently sending plain HTTP.
+func applyTLSScheme(original, formatted string) (string, error) {
+	if !strings.Contains(original, "://") {
+		return "https://" + strings.TrimPrefix(formatted, "http://"), nil
+	}
+	if strings.HasPrefix(formatted, "http://") {
+		return "", fmt.Errorf("EnableTLS is set but server address %q uses http://", original)
+	}
+	return formatted, nil
+}
+
+// newTLSClient builds the HTTP client for EnableTLS: SkipTLSVerify disables certificate
+// verification, TLSCertPath and TLSKeyPath set a client certificate (mutual TLS).
+func newTLSClient(cfg config.Config) (*http.Client, error) {
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: cfg.SkipTLSVerify} //nolint:gosec // opt-in via SkipTLSVerify
+	if cfg.TLSCertPath != "" || cfg.TLSKeyPath != "" {
+		if cfg.TLSCertPath == "" || cfg.TLSKeyPath == "" {
+			return nil, errors.New("TLSCertPath and TLSKeyPath must be set together")
+		}
+		cert, err := tls.LoadX509KeyPair(cfg.TLSCertPath, cfg.TLSKeyPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to load TLS client certificate: %w", err)
+		}
+		tlsCfg.Certificates = []tls.Certificate{cert}
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = tlsCfg
+	return &http.Client{Transport: transport}, nil
+}
+
 // PyroscopeProfiler implements the Profiler interface for Pyroscope
 type PyroscopeProfiler struct {
 	mu       sync.RWMutex
@@ -138,6 +171,18 @@ func (pp *PyroscopeProfiler) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to format server address: %w", err)
 	}
 
+	var httpClient *http.Client
+	if pp.config.EnableTLS {
+		formattedServerAddress, err = applyTLSScheme(pp.config.ServerAddress, formattedServerAddress)
+		if err != nil {
+			return err
+		}
+		httpClient, err = newTLSClient(pp.config)
+		if err != nil {
+			return err
+		}
+	}
+
 	pyroscopeConfig := pyroscope.Config{
 		Logger:          pyroscopeLogger{}, // Use logger specifically for pyroscope
 		ApplicationName: pp.config.ApplicationName,
@@ -145,16 +190,8 @@ func (pp *PyroscopeProfiler) Start(ctx context.Context) error {
 		Tags:            pp.config.Tags,
 		ProfileTypes:    profileTypes,
 	}
-
-	// Configure TLS if enabled
-	if pp.config.EnableTLS {
-		// Since the pyroscope library doesn't directly expose TLS config in its public API
-		// we'll provide an example of how TLS could be configured with a custom HTTP client
-		// In actual implementation, you'd need to use the appropriate pyroscope options
-		// For now, we'll just validate the TLS settings and ensure they are properly configured
-		if pp.config.SkipTLSVerify {
-			// This is a security warning in a real implementation
-		}
+	if httpClient != nil {
+		pyroscopeConfig.HTTPClient = httpClient
 	}
 
 	profiler, err := pyroscope.Start(pyroscopeConfig)
