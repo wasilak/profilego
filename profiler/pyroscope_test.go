@@ -95,7 +95,7 @@ func TestFormatServerAddressAsURL(t *testing.T) {
 		{name: "ipv4 and port", in: "10.0.0.1:4040", want: "http://10.0.0.1:4040"},
 		{name: "http url with port", in: "http://x:4040", want: "http://x:4040"},
 		{name: "https host only", in: "https://x", want: "https://x"},
-		{name: "empty", in: "", want: "http://"},
+		{name: "empty", in: "", want: "", wantErr: true},
 		{name: "invalid", in: "bad host\x7f", want: "bad host\x7f", wantErr: true},
 	}
 	for _, tc := range tests {

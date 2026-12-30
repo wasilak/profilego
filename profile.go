@@ -3,6 +3,7 @@ package profilego
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/go-playground/validator/v10"
 
@@ -92,6 +93,14 @@ func InitWithConfig(ctx context.Context, cfg config.Config) (context.Context, er
 	}
 	globalContext = ctx
 
+	// A previous Init left running profilers behind. Stop them first: some, like the CPU profile,
+	// can only run once per process, so the new profiler could not start.
+	if profilerManager != nil {
+		if err := profilerManager.Stop(); err != nil {
+			slog.WarnContext(ctx, "failed to stop the previous profiler", slog.Any("error", err))
+		}
+	}
+
 	profilerManager = manager.NewProfilerManager(cfg)
 
 	// Create and add the appropriate profiler
@@ -147,8 +156,8 @@ func Stop(ctx ...context.Context) error {
 	return nil
 }
 
-// Context returns the context associated with the profiler
-// This context is cancelled when Stop() is called
+// Context returns the context the profiler was initialised with.
+// Stop does not cancel it. If a context is passed to Stop, that one is returned from then on.
 func Context() context.Context {
 	if globalContext != nil {
 		return globalContext

@@ -2,6 +2,7 @@ package profiler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -51,6 +52,10 @@ func (l pyroscopeLogger) handleMessage(msg string) string {
 // If the address is already a valid URL, it returns it as-is
 // If the address is just a host:port, it adds the http:// scheme
 func formatServerAddressAsURL(serverAddress string) (string, error) {
+	if strings.TrimSpace(serverAddress) == "" {
+		return "", errors.New("server address is empty")
+	}
+
 	// First, try to parse as URL to see if it's already valid.
 	// "host:port" parses with the host as scheme, so require "://" and a host.
 	parsedURL, err := url.Parse(serverAddress)

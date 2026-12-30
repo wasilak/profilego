@@ -44,8 +44,8 @@ func explicitWrappingExample(ctx context.Context) {
 	// Create a standard OpenTelemetry TracerProvider
 	// In a real application, you would configure this with processors, exporters, etc.
 	standardTP := trace.NewTracerProvider(
-		// Add your processors and exporters here
-		// trace.WithBatcher(otlptracehttp.NewClient(...)),
+	// Add your processors and exporters here
+	// trace.WithBatcher(otlptracehttp.NewClient(...)),
 	)
 
 	// Let profilego wrap it with Pyroscope integration

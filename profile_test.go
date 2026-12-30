@@ -2,7 +2,11 @@ package profilego
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -162,5 +166,83 @@ func TestStartStopAfterInit(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Start/Stop deadlocked")
+	}
+}
+
+// Initialising again must stop the profilers of the previous manager. Before, they kept running,
+// and the process wide CPU profile made the second Init fail.
+func TestInitWithConfigTwiceStopsPreviousProfiler(t *testing.T) {
+	resetGlobals(t)
+	t.Chdir(t.TempDir())
+	t.Cleanup(func() { _ = Stop(context.Background()) })
+
+	cfg := config.Config{
+		ApplicationName: "twice",
+		Backend:         core.PprofBackend,
+		InitialState:    core.ProfilingEnabled,
+		ProfileTypes:    []core.ProfileType{core.ProfileCPU},
+		MemoryLimitMB:   1 << 20,
+	}
+
+	if _, err := InitWithConfig(t.Context(), cfg); err != nil {
+		t.Fatalf("first InitWithConfig: %v", err)
+	}
+	first := profilerManager
+
+	if _, err := InitWithConfig(t.Context(), cfg); err != nil {
+		t.Fatalf("second InitWithConfig: %v", err)
+	}
+	if first.IsRunning() {
+		t.Error("the previous manager is still running after a second InitWithConfig")
+	}
+}
+
+// Pyroscope uploads what it collected when the profiler stops.
+func TestPyroscopeUploadsOnStop(t *testing.T) {
+	resetGlobals(t)
+
+	var uploads atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/ingest") {
+			uploads.Add(1)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	// The legacy Init has no memory limit for Pyroscope and starts profiling right away.
+	err := Init(Config{
+		ApplicationName: "upload-app",
+		ServerAddress:   srv.URL,
+		Type:            "pyroscope",
+	})
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if !IsRunning() {
+		t.Fatal("not running after the legacy Init")
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- Stop(t.Context()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Stop did not return")
+	}
+
+	if IsRunning() {
+		t.Error("still running after Stop")
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for uploads.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if uploads.Load() == 0 {
+		t.Error("no profile was uploaded to /ingest")
 	}
 }
