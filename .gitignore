@@ -231,3 +231,9 @@ coverage.out
 .spec-workflow/archive
 .spec-workflow/approvals
 .zencoder
+
+# AI/editor tooling
+.spec-workflow/
+.vscode/
+.jit/
+.kiro/
