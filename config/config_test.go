@@ -1,114 +1,78 @@
 package config
 
 import (
-	"github.com/wasilak/profilego/core"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/wasilak/profilego/core"
 )
 
 func TestConfigValidate(t *testing.T) {
-	// Test with valid config
-	validConfig := Config{
-		ApplicationName: "test-app",
-		ServerAddress:   "localhost:4040",
-		Backend:         core.PyroscopeBackend,
-	}
+	t.Parallel()
 
-	err := validConfig.Validate()
-	if err != nil {
-		t.Errorf("Valid config should not return error: %v", err)
+	tests := []struct {
+		name      string
+		cfg       Config
+		wantField string // empty means valid
+	}{
+		{"valid pyroscope", Config{ApplicationName: "app", ServerAddress: "localhost:4040", Backend: core.PyroscopeBackend}, ""},
+		{"missing name", Config{ServerAddress: "localhost:4040", Backend: core.PyroscopeBackend}, "ApplicationName"},
+		{"missing address for pyroscope", Config{ApplicationName: "app", Backend: core.PyroscopeBackend}, "ServerAddress"},
+		{"missing address for empty backend", Config{ApplicationName: "app"}, "ServerAddress"},
+		{"pprof needs no address", Config{ApplicationName: "app", Backend: core.PprofBackend}, ""},
+		{"name checked first", Config{Backend: core.PyroscopeBackend}, "ApplicationName"},
 	}
-
-	// Test with missing ApplicationName
-	invalidConfig := Config{
-		ApplicationName: "",
-		ServerAddress:   "localhost:4040",
-		Backend:         core.PyroscopeBackend,
-	}
-
-	err = invalidConfig.Validate()
-	if err == nil {
-		t.Error("Config with missing ApplicationName should return error")
-	}
-
-	// Test with missing ServerAddress for Pyroscope backend
-	invalidConfig2 := Config{
-		ApplicationName: "test-app",
-		ServerAddress:   "",
-		Backend:         core.PyroscopeBackend,
-	}
-
-	err = invalidConfig2.Validate()
-	if err == nil {
-		t.Error("Config with missing ServerAddress for Pyroscope backend should return error")
-	}
-
-	// Test with missing ServerAddress for Pprof backend (should be OK)
-	pprofConfig := Config{
-		ApplicationName: "test-app",
-		ServerAddress:   "",
-		Backend:         core.PprofBackend,
-	}
-
-	err = pprofConfig.Validate()
-	if err != nil {
-		t.Errorf("Config with missing ServerAddress for Pprof backend should not return error: %v", err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := tc.cfg.Validate()
+			if tc.wantField == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			var cfgErr *ConfigError
+			if !errors.As(err, &cfgErr) {
+				t.Fatalf("err = %v, want *ConfigError", err)
+			}
+			if cfgErr.Field != tc.wantField {
+				t.Errorf("Field = %q, want %q", cfgErr.Field, tc.wantField)
+			}
+		})
 	}
 }
 
 func TestDefaultConfig(t *testing.T) {
-	// Check that DefaultConfig has expected values
-	if DefaultConfig.ApplicationName != "my-app" {
-		t.Errorf("Expected ApplicationName 'my-app', got '%s'", DefaultConfig.ApplicationName)
-	}
+	t.Parallel()
 
-	if DefaultConfig.Backend != core.PyroscopeBackend {
-		t.Errorf("Expected Backend PyroscopeBackend, got '%s'", DefaultConfig.Backend)
+	d := DefaultConfig
+	if d.ApplicationName != "my-app" || d.Backend != core.PyroscopeBackend || d.ServerAddress != "127.0.0.1:4040" {
+		t.Errorf("unexpected identity defaults: %+v", d)
 	}
-
-	if DefaultConfig.ServerAddress != "127.0.0.1:4040" {
-		t.Errorf("Expected ServerAddress '127.0.0.1:4040', got '%s'", DefaultConfig.ServerAddress)
+	if d.InitialState != core.ProfilingEnabled || d.MemoryLimitMB != 50 || d.LogLevel != "info" || d.Timeout != 10*time.Second {
+		t.Errorf("unexpected runtime defaults: %+v", d)
 	}
-
-	if DefaultConfig.InitialState != core.ProfilingEnabled {
-		t.Errorf("Expected InitialState ProfilingEnabled, got '%s'", DefaultConfig.InitialState)
+	if d.EnableTLS || d.SkipTLSVerify {
+		t.Error("TLS flags must default to false")
 	}
-
-	if DefaultConfig.MemoryLimitMB != 50 {
-		t.Errorf("Expected MemoryLimitMB 50, got %d", DefaultConfig.MemoryLimitMB)
+	if got := len(d.ProfileTypes); got != 10 {
+		t.Errorf("len(ProfileTypes) = %d, want 10", got)
 	}
-
-	if DefaultConfig.LogLevel != "info" {
-		t.Errorf("Expected LogLevel 'info', got '%s'", DefaultConfig.LogLevel)
+	if d.Tags == nil {
+		t.Error("Tags must be a non-nil map")
 	}
-
-	if DefaultConfig.Timeout != 10*time.Second {
-		t.Errorf("Expected Timeout 10s, got %v", DefaultConfig.Timeout)
-	}
-
-	if DefaultConfig.EnableTLS != false {
-		t.Errorf("Expected EnableTLS false, got %v", DefaultConfig.EnableTLS)
-	}
-
-	if DefaultConfig.SkipTLSVerify != false {
-		t.Errorf("Expected SkipTLSVerify false, got %v", DefaultConfig.SkipTLSVerify)
-	}
-
-	// Check ProfileTypes slice has expected length
-	expectedProfileTypes := 10
-	if len(DefaultConfig.ProfileTypes) != expectedProfileTypes {
-		t.Errorf("Expected %d ProfileTypes, got %d", expectedProfileTypes, len(DefaultConfig.ProfileTypes))
+	if err := d.Validate(); err != nil {
+		t.Errorf("DefaultConfig must be valid: %v", err)
 	}
 }
 
 func TestConfigError(t *testing.T) {
-	err := &ConfigError{
-		Field:   "test",
-		Message: "test message",
-	}
+	t.Parallel()
 
-	expected := "config error (test): test message"
-	if err.Error() != expected {
-		t.Errorf("Expected error '%s', got '%s'", expected, err.Error())
+	err := &ConfigError{Field: "test", Message: "test message"}
+	if want := "config error (test): test message"; err.Error() != want {
+		t.Errorf("Error() = %q, want %q", err.Error(), want)
 	}
 }

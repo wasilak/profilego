@@ -1,164 +1,150 @@
 package profilego
 
 import (
-	"context"
 	"testing"
 
-	"go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
 )
 
-// TestWrapTracerProviderPyroscope tests wrapping with Pyroscope backend
-func TestWrapTracerProviderPyroscope(t *testing.T) {
-	ctx := context.Background()
+// All tests here mutate package globals and the global OTel provider: no t.Parallel.
 
-	// Initialize with Pyroscope backend
-	cfg := config.Config{
-		ApplicationName: "test-app",
-		Backend:         core.PyroscopeBackend,
-		ServerAddress:   "localhost:4040",
+func initBackend(t *testing.T, backend core.BackendType, mutate ...func(*config.Config)) {
+	t.Helper()
+	cfg := config.Config{ApplicationName: "otel-app", Backend: backend}
+	if backend == core.PyroscopeBackend {
+		cfg.ServerAddress = "localhost:4040"
 	}
-
-	_, err := InitWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatalf("Failed to initialize: %v", err)
+	for _, m := range mutate {
+		m(&cfg)
 	}
-	defer Stop()
-
-	// Create a standard TracerProvider
-	standardTP := trace.NewTracerProvider()
-
-	// Wrap it
-	wrapped, err := WrapTracerProvider(ctx, standardTP)
-	if err != nil {
-		t.Fatalf("WrapTracerProvider failed: %v", err)
-	}
-
-	// Should return a wrapped provider (not the same as input)
-	if wrapped == nil {
-		t.Fatal("wrapped TracerProvider is nil")
+	if _, err := InitWithConfig(t.Context(), cfg); err != nil {
+		t.Fatalf("InitWithConfig: %v", err)
 	}
 }
 
-// TestWrapTracerProviderPprof tests wrapping with pprof backend
-func TestWrapTracerProviderPprof(t *testing.T) {
-	ctx := context.Background()
-
-	// Initialize with pprof backend
-	cfg := config.Config{
-		ApplicationName: "test-app",
-		Backend:         core.PprofBackend,
+func TestWrapTracerProvider(t *testing.T) {
+	tests := []struct {
+		name        string
+		backend     core.BackendType
+		wantWrapped bool
+	}{
+		{"pyroscope wraps", core.PyroscopeBackend, true},
+		{"pprof passes through", core.PprofBackend, false},
 	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resetGlobals(t)
+			initBackend(t, tc.backend)
 
-	_, err := InitWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatalf("Failed to initialize: %v", err)
-	}
-	defer Stop()
+			tp := sdktrace.NewTracerProvider()
+			t.Cleanup(func() { _ = tp.Shutdown(t.Context()) })
 
-	// Create a standard TracerProvider
-	standardTP := trace.NewTracerProvider()
+			got, err := WrapTracerProvider(t.Context(), tp)
+			if err != nil {
+				t.Fatalf("WrapTracerProvider: %v", err)
+			}
+			if wrapped := got != tp; wrapped != tc.wantWrapped {
+				t.Fatalf("wrapped = %v, want %v", wrapped, tc.wantWrapped)
+			}
 
-	// Wrap it
-	wrapped, err := WrapTracerProvider(ctx, standardTP)
-	if err != nil {
-		t.Fatalf("WrapTracerProvider failed: %v", err)
-	}
-
-	// For pprof backend, should return the same provider unchanged
-	if wrapped != standardTP {
-		t.Fatal("for pprof backend, wrapped should be the same as input")
+			// A wrapped provider must still produce working spans.
+			_, span := got.Tracer("test").Start(t.Context(), "op")
+			if !span.SpanContext().IsValid() {
+				t.Error("span from wrapped provider has invalid span context")
+			}
+			span.End()
+		})
 	}
 }
 
-// TestWrapTracerProviderNotInitialized tests wrapping without initialization
 func TestWrapTracerProviderNotInitialized(t *testing.T) {
-	ctx := context.Background()
+	resetGlobals(t)
 
-	// Ensure profiler is not initialized
-	profilerManager = nil
-
-	// Create a standard TracerProvider
-	standardTP := trace.NewTracerProvider()
-
-	// Try to wrap - should fail
-	_, err := WrapTracerProvider(ctx, standardTP)
+	got, err := WrapTracerProvider(t.Context(), noop.NewTracerProvider())
 	if err == nil {
-		t.Fatal("WrapTracerProvider should fail when profiler not initialized")
+		t.Fatal("expected error when profiler is not initialized")
+	}
+	if got != nil {
+		t.Errorf("provider = %v, want nil", got)
+	}
+	if err := SetTracerProvider(t.Context(), noop.NewTracerProvider()); err == nil {
+		t.Error("SetTracerProvider must fail when profiler is not initialized")
 	}
 }
 
-// TestSetTracerProvider tests the convenience wrapper function
 func TestSetTracerProvider(t *testing.T) {
-	ctx := context.Background()
+	t.Run("pprof registers the provider unchanged", func(t *testing.T) {
+		resetGlobals(t)
+		initBackend(t, core.PprofBackend)
 
-	// Initialize with Pyroscope
-	cfg := config.Config{
-		ApplicationName: "test-app",
-		Backend:         core.PyroscopeBackend,
-		ServerAddress:   "localhost:4040",
-	}
+		tp := noop.NewTracerProvider()
+		if err := SetTracerProvider(t.Context(), tp); err != nil {
+			t.Fatal(err)
+		}
+		if otel.GetTracerProvider() != tp {
+			t.Error("global provider should be the exact provider passed in")
+		}
+	})
 
-	_, err := InitWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatalf("Failed to initialize: %v", err)
-	}
-	defer Stop()
+	t.Run("pyroscope registers a wrapper", func(t *testing.T) {
+		resetGlobals(t)
+		initBackend(t, core.PyroscopeBackend)
 
-	// Create a TracerProvider
-	tp := trace.NewTracerProvider()
-
-	// Set it using the convenience function
-	if err := SetTracerProvider(ctx, tp); err != nil {
-		t.Fatalf("SetTracerProvider failed: %v", err)
-	}
+		tp := noop.NewTracerProvider()
+		if err := SetTracerProvider(t.Context(), tp); err != nil {
+			t.Fatal(err)
+		}
+		if otel.GetTracerProvider() == tp {
+			t.Error("global provider should be wrapped for the pyroscope backend")
+		}
+	})
 }
 
-// TestOTelTracerProviderInConfig tests OTel integration via Config
 func TestOTelTracerProviderInConfig(t *testing.T) {
-	ctx := context.Background()
+	t.Run("pyroscope wraps and registers", func(t *testing.T) {
+		resetGlobals(t)
+		tp := noop.NewTracerProvider()
+		initBackend(t, core.PyroscopeBackend, func(c *config.Config) { c.OTelTracerProvider = tp })
 
-	// Create a TracerProvider
-	tp := trace.NewTracerProvider()
+		if got := otel.GetTracerProvider(); got == tp || got == nil {
+			t.Errorf("global provider = %v, want a wrapper around the configured one", got)
+		}
+	})
 
-	// Initialize with OTel integration
-	cfg := config.Config{
-		ApplicationName:    "test-app",
-		Backend:            core.PyroscopeBackend,
-		ServerAddress:      "localhost:4040",
-		OTelTracerProvider: tp,
-	}
+	t.Run("pprof ignores the provider", func(t *testing.T) {
+		resetGlobals(t)
+		before := otel.GetTracerProvider()
+		initBackend(t, core.PprofBackend, func(c *config.Config) { c.OTelTracerProvider = noop.NewTracerProvider() })
 
-	_, err := InitWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatalf("Failed to initialize with OTel: %v", err)
-	}
-	defer Stop()
+		if otel.GetTracerProvider() != before {
+			t.Error("pprof backend must not touch the global tracer provider")
+		}
+	})
 
-	// Success if no error
+	t.Run("invalid type is an init error", func(t *testing.T) {
+		resetGlobals(t)
+		_, err := InitWithConfig(t.Context(), config.Config{
+			ApplicationName:    "otel-app",
+			Backend:            core.PyroscopeBackend,
+			ServerAddress:      "localhost:4040",
+			OTelTracerProvider: "not-a-tracer-provider",
+		})
+		if err == nil {
+			t.Fatal("expected error for non-TracerProvider OTelTracerProvider")
+		}
+	})
 }
 
-// TestOTelTracerProviderInvalidType tests Config with invalid OTelTracerProvider type
-func TestOTelTracerProviderInvalidType(t *testing.T) {
-	ctx := context.Background()
+func TestHandleOTelTracerProviderInvalidType(t *testing.T) {
+	resetGlobals(t)
+	initBackend(t, core.PyroscopeBackend)
 
-	// Initialize basic profiler first
-	cfg := config.Config{
-		ApplicationName: "test-app",
-		Backend:         core.PyroscopeBackend,
-		ServerAddress:   "localhost:4040",
-	}
-
-	_, err := InitWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatalf("Failed to initialize: %v", err)
-	}
-	defer Stop()
-
-	// Try to handle invalid OTel type
-	if err := handleOTelTracerProvider(ctx, "not-a-tracer-provider"); err == nil {
-		t.Fatal("handleOTelTracerProvider should fail with invalid type")
+	if err := handleOTelTracerProvider(t.Context(), "not-a-tracer-provider"); err == nil {
+		t.Fatal("expected error for invalid type")
 	}
 }

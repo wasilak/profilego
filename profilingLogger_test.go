@@ -2,74 +2,77 @@ package profilego
 
 import (
 	"bytes"
-	"context"
 	"log/slog"
 	"strings"
 	"testing"
 )
 
+// captureSlog swaps the default slog logger for a buffer-backed one at debug level.
+// slog.Default is process-global, so callers must not use t.Parallel.
+func captureSlog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+	return &buf
+}
+
 func TestHandleMessage(t *testing.T) {
-	logger := ProfilingLogger{}
+	t.Parallel()
 
-	// Test basic message handling
-	msg := "test message"
-	result := logger.handleMessage(msg)
-
-	if !strings.HasPrefix(result, "profilego - ") {
-		t.Errorf("Expected message to start with 'profilego - ', got '%s'", result)
+	tests := []struct{ in, want string }{
+		{"test message", "profilego - test message"},
+		{"  padded  ", "profilego - padded"},
+		{"prefix: detail: more", "profilego - prefix"},
+		{"", "profilego - "},
+	}
+	for _, tc := range tests {
+		if got := (ProfilingLogger{}).handleMessage(tc.in); got != tc.want {
+			t.Errorf("handleMessage(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 
-func TestLogMethods(t *testing.T) {
+func TestLogLevels(t *testing.T) {
 	logger := ProfilingLogger{}
-	ctx := context.Background()
+	ctx := t.Context()
 
-	// Capture log output to verify it doesn't panic
-	var buf bytes.Buffer
-	handler := slog.NewTextHandler(&buf, &slog.HandlerOptions{})
-	loggerSlog := slog.New(handler)
+	tests := []struct {
+		name  string
+		log   func()
+		level string
+		msg   string
+	}{
+		{"InfoContext", func() { logger.InfoContext(ctx, "ctx info", "key", "value") }, "INFO", "profilego - ctx info"},
+		{"DebugContext", func() { logger.DebugContext(ctx, "ctx debug", "key", "value") }, "DEBUG", "profilego - ctx debug"},
+		{"ErrorContext", func() { logger.ErrorContext(ctx, "ctx error", "key", "value") }, "ERROR", "profilego - ctx error"},
+		// The legacy methods deliberately log at debug level to keep library noise out of app logs.
+		{"Infof", func() { logger.Infof("legacy info") }, "DEBUG", "profilego - legacy info"},
+		{"Debugf", func() { logger.Debugf("legacy debug") }, "DEBUG", "profilego - legacy debug"},
+		{"Errorf", func() { logger.Errorf("legacy error") }, "ERROR", "profilego - legacy error"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureSlog(t)
+			tc.log()
 
-	// Temporarily replace the default logger to capture output
-	original := slog.Default()
-	slog.SetDefault(loggerSlog)
-
-	defer func() {
-		slog.SetDefault(original)
-	}()
-
-	// Test that the methods don't panic and handle context
-	logger.InfoContext(ctx, "test info message", "key", "value")
-	logger.DebugContext(ctx, "test debug message", "key", "value")
-	logger.ErrorContext(ctx, "test error message", "key", "value")
-
-	// Also test the legacy methods
-	logger.Infof("test legacy info message", "param")
-	logger.Debugf("test legacy debug message", "param")
-	logger.Errorf("test legacy error message", "param")
-
-	// If we got here without panic, the test passes
+			out := buf.String()
+			if !strings.Contains(out, "level="+tc.level) {
+				t.Errorf("want level=%s in %q", tc.level, out)
+			}
+			if !strings.Contains(out, "msg=\""+tc.msg+"\"") {
+				t.Errorf("want msg %q in %q", tc.msg, out)
+			}
+		})
+	}
 }
 
-func TestLogOutputFormat(t *testing.T) {
-	logger := ProfilingLogger{}
-	ctx := context.Background()
+func TestLogKeyValuePairs(t *testing.T) {
+	buf := captureSlog(t)
+	ProfilingLogger{}.InfoContext(t.Context(), "test message", "testkey", "testvalue")
 
-	// Capture log output to verify format
-	var buf bytes.Buffer
-	handler := slog.NewTextHandler(&buf, &slog.HandlerOptions{})
-	loggerSlog := slog.New(handler)
-
-	// Temporarily replace the default logger to capture output
-	original := slog.Default()
-	slog.SetDefault(loggerSlog)
-	defer func() {
-		slog.SetDefault(original)
-	}()
-
-	logger.InfoContext(ctx, "test message", "testkey", "testvalue")
-
-	output := buf.String()
-	if !strings.Contains(output, "profilego - test message") {
-		t.Errorf("Expected output to contain 'profilego - test message', got: %s", output)
+	if out := buf.String(); !strings.Contains(out, "testkey=testvalue") {
+		t.Errorf("attributes missing from %q", out)
 	}
 }

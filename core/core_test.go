@@ -5,99 +5,61 @@ import (
 	"testing"
 )
 
-// MockProfiler is a mock implementation of the Profiler interface for testing
-type MockProfiler struct {
+// mockProfiler is a minimal Profiler used to exercise the interface contract.
+type mockProfiler struct {
 	started bool
 	paused  bool
 	name    string
 }
 
-func (m *MockProfiler) Start(ctx context.Context) error {
-	m.started = true
-	return nil
-}
+func (m *mockProfiler) Start(context.Context) error  { m.started = true; return nil }
+func (m *mockProfiler) Stop(context.Context) error   { m.started = false; return nil }
+func (m *mockProfiler) Pause(context.Context) error  { m.paused = true; return nil }
+func (m *mockProfiler) Resume(context.Context) error { m.paused = false; return nil }
+func (m *mockProfiler) IsRunning() bool              { return m.started && !m.paused }
+func (m *mockProfiler) Name() string                 { return m.name }
 
-func (m *MockProfiler) Stop(ctx context.Context) error {
-	m.started = false
-	return nil
-}
+var _ Profiler = (*mockProfiler)(nil)
 
-func (m *MockProfiler) Pause(ctx context.Context) error {
-	m.paused = true
-	return nil
-}
-
-func (m *MockProfiler) Resume(ctx context.Context) error {
-	m.paused = false
-	return nil
-}
-
-func (m *MockProfiler) IsRunning() bool {
-	return m.started && !m.paused
-}
-
-func (m *MockProfiler) Name() string {
-	return m.name
-}
-
-// Test Profiler interface implementation
 func TestProfilerInterface(t *testing.T) {
-	profiler := &MockProfiler{name: "test"}
+	t.Parallel()
 
-	ctx := context.Background()
+	p := &mockProfiler{name: "test"}
+	ctx := t.Context()
 
-	// Test Start
-	err := profiler.Start(ctx)
-	if err != nil {
-		t.Errorf("Start returned error: %v", err)
+	steps := []struct {
+		name    string
+		do      func(context.Context) error
+		running bool
+	}{
+		{"start", p.Start, true},
+		{"pause", p.Pause, false},
+		{"resume", p.Resume, true},
+		{"stop", p.Stop, false},
 	}
-	if !profiler.started {
-		t.Error("Profiler should be started after Start() call")
+	for _, s := range steps {
+		if err := s.do(ctx); err != nil {
+			t.Fatalf("%s: %v", s.name, err)
+		}
+		if got := p.IsRunning(); got != s.running {
+			t.Fatalf("after %s IsRunning() = %v, want %v", s.name, got, s.running)
+		}
 	}
+	if p.Name() != "test" {
+		t.Errorf("Name() = %q", p.Name())
+	}
+}
 
-	// Test IsRunning
-	if !profiler.IsRunning() {
-		t.Error("Profiler should be running after Start()")
-	}
+func TestTypeConstants(t *testing.T) {
+	t.Parallel()
 
-	// Test Pause
-	err = profiler.Pause(ctx)
-	if err != nil {
-		t.Errorf("Pause returned error: %v", err)
+	if string(PyroscopeBackend) != "pyroscope" || string(PprofBackend) != "pprof" {
+		t.Error("backend identifiers changed; they are part of the public config format")
 	}
-	if !profiler.paused {
-		t.Error("Profiler should be paused after Pause() call")
+	if LegacyTypePyroscope != LegacyType(PyroscopeBackend) || LegacyTypePprof != LegacyType(PprofBackend) {
+		t.Error("legacy types must map to the same strings as backend types")
 	}
-	if profiler.IsRunning() {
-		t.Error("Profiler should not be running after Pause()")
-	}
-
-	// Test Resume
-	err = profiler.Resume(ctx)
-	if err != nil {
-		t.Errorf("Resume returned error: %v", err)
-	}
-	if profiler.paused {
-		t.Error("Profiler should not be paused after Resume() call")
-	}
-	if !profiler.IsRunning() {
-		t.Error("Profiler should be running after Resume()")
-	}
-
-	// Test Stop
-	err = profiler.Stop(ctx)
-	if err != nil {
-		t.Errorf("Stop returned error: %v", err)
-	}
-	if profiler.started {
-		t.Error("Profiler should not be started after Stop()")
-	}
-	if profiler.IsRunning() {
-		t.Error("Profiler should not be running after Stop()")
-	}
-
-	// Test Name
-	if profiler.Name() != "test" {
-		t.Errorf("Expected name 'test', got '%s'", profiler.Name())
+	if ProfilingEnabled == ProfilingDisabled {
+		t.Error("states must differ")
 	}
 }

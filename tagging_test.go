@@ -2,100 +2,102 @@ package profilego
 
 import (
 	"context"
+	"errors"
+	"runtime/pprof"
 	"testing"
 
-	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
 )
 
-// TestAddTag tests the global AddTag function
+// Tests mutate package globals: no t.Parallel.
+
 func TestAddTag(t *testing.T) {
-	// Initialize with pprof backend for testing
-	cfg := config.Config{
-		ApplicationName: "test-app",
-		Backend:         core.PprofBackend,
-	}
+	for _, backend := range []core.BackendType{core.PprofBackend, core.PyroscopeBackend} {
+		t.Run(string(backend), func(t *testing.T) {
+			resetGlobals(t)
+			initBackend(t, backend)
 
-	_, err := InitWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("failed to initialize profiler: %v", err)
-	}
-	defer Stop()
-
-	// AddTag should work without error
-	err = AddTag("test_key", "test_value")
-	if err != nil {
-		t.Fatalf("AddTag returned error: %v", err)
+			if err := AddTag("test_key", "test_value"); err != nil {
+				t.Fatalf("AddTag returned error: %v", err)
+			}
+		})
 	}
 }
 
-// TestTagWrapper tests the global TagWrapper function
 func TestTagWrapper(t *testing.T) {
-	// Initialize with pprof backend for testing
-	cfg := config.Config{
-		ApplicationName: "test-app",
-		Backend:         core.PprofBackend,
+	tests := []struct {
+		backend    core.BackendType
+		wantLabels bool
+	}{
+		{core.PprofBackend, false},
+		{core.PyroscopeBackend, true},
 	}
+	for _, tc := range tests {
+		t.Run(string(tc.backend), func(t *testing.T) {
+			resetGlobals(t)
+			initBackend(t, tc.backend)
 
-	_, err := InitWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("failed to initialize profiler: %v", err)
-	}
-	defer Stop()
-
-	// TagWrapper should execute the function and return no error
-	ctx := context.Background()
-	executed := false
-	var receivedCtx context.Context
-	err = TagWrapper(ctx, "test_key", "test_value", func(c context.Context) error {
-		executed = true
-		receivedCtx = c
-		return nil
-	})
-
-	if err != nil {
-		t.Fatalf("TagWrapper returned error: %v", err)
-	}
-
-	if !executed {
-		t.Fatal("function was not executed inside TagWrapper")
-	}
-
-	if receivedCtx == nil {
-		t.Fatal("context was not passed to function")
-	}
-
-	if receivedCtx != ctx {
-		t.Fatal("wrong context passed to function")
+			type ctxKey struct{}
+			ctx := context.WithValue(t.Context(), ctxKey{}, "marker")
+			executed := false
+			err := TagWrapper(ctx, "test_key", "test_value", func(c context.Context) error {
+				executed = true
+				if c.Value(ctxKey{}) != "marker" {
+					t.Error("fn did not receive a context derived from the caller's")
+				}
+				_, hasLabel := pprof.Label(c, "test_key")
+				if hasLabel != tc.wantLabels {
+					t.Errorf("label present = %v, want %v", hasLabel, tc.wantLabels)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("TagWrapper returned error: %v", err)
+			}
+			if !executed {
+				t.Fatal("function was not executed inside TagWrapper")
+			}
+		})
 	}
 }
 
-// TestAddTagWithoutInit tests AddTag without initialization
-func TestAddTagWithoutInit(t *testing.T) {
-	// Ensure profiler is not initialized
-	profilerManager = nil
-	globalTagger = nil
+func TestTagWrapperPropagatesError(t *testing.T) {
+	resetGlobals(t)
+	initBackend(t, core.PyroscopeBackend)
 
-	// AddTag should return an error
-	err := AddTag("test_key", "test_value")
-	if err == nil {
-		t.Fatal("AddTag should return error when profiler not initialized")
+	want := errors.New("boom")
+	if err := TagWrapper(t.Context(), "k", "v", func(context.Context) error { return want }); !errors.Is(err, want) {
+		t.Fatalf("err = %v, want %v", err, want)
 	}
 }
 
-// TestTagWrapperWithoutInit tests TagWrapper without initialization
-func TestTagWrapperWithoutInit(t *testing.T) {
-	// Ensure profiler is not initialized
-	profilerManager = nil
-	globalTagger = nil
+func TestTagWrapperNilContextUsesGlobal(t *testing.T) {
+	resetGlobals(t)
+	initBackend(t, core.PprofBackend)
 
-	// TagWrapper should return an error
-	ctx := context.Background()
-	err := TagWrapper(ctx, "test_key", "test_value", func(c context.Context) error {
-		return nil
-	})
+	var got context.Context
+	//nolint:staticcheck // nil context is documented behaviour
+	err := TagWrapper(nil, "k", "v", func(c context.Context) error { got = c; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != Context() {
+		t.Error("nil ctx must fall back to the profiler's global context")
+	}
+}
 
+func TestTaggingWithoutInit(t *testing.T) {
+	resetGlobals(t)
+
+	if err := AddTag("test_key", "test_value"); err == nil {
+		t.Error("AddTag should return error when profiler not initialized")
+	}
+	called := false
+	err := TagWrapper(t.Context(), "test_key", "test_value", func(context.Context) error { called = true; return nil })
 	if err == nil {
-		t.Fatal("TagWrapper should return error when profiler not initialized")
+		t.Error("TagWrapper should return error when profiler not initialized")
+	}
+	if called {
+		t.Error("fn must not run when profiler is not initialized")
 	}
 }

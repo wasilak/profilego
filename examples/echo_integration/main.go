@@ -5,8 +5,8 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/labstack/echo/v4"
-	"github.com/labstack/echo/v4/middleware"
+	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
 	"github.com/wasilak/profilego"
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
@@ -15,7 +15,7 @@ import (
 // ProfilingMiddleware adds profiling tags to each request
 func ProfilingMiddleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c echo.Context) error {
+		return func(c *echo.Context) error {
 			// Extract request info for tags
 			route := c.Path()
 			method := c.Request().Method
@@ -43,7 +43,7 @@ func ProfilingMiddleware() echo.MiddlewareFunc {
 }
 
 // UserHandler demonstrates tagging within a handler
-func UserHandler(c echo.Context) error {
+func UserHandler(c *echo.Context) error {
 	userID := c.Param("user_id")
 
 	// Additional tag for this specific handler
@@ -58,7 +58,7 @@ func UserHandler(c echo.Context) error {
 }
 
 // ConvertHandler demonstrates nested TagWrapper usage
-func ConvertHandler(c echo.Context) error {
+func ConvertHandler(c *echo.Context) error {
 	conversionType := c.QueryParam("type")
 
 	// Wrap the conversion logic with tags
@@ -110,7 +110,7 @@ func main() {
 	e := echo.New()
 
 	// Add logging middleware
-	e.Use(middleware.Logger())
+	e.Use(middleware.RequestLogger())
 
 	// Add recovery middleware
 	e.Use(middleware.Recover())
@@ -124,7 +124,7 @@ func main() {
 	e.GET("/convert", ConvertHandler)
 
 	// Health check endpoint
-	e.GET("/health", func(c echo.Context) error {
+	e.GET("/health", func(c *echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{
 			"status": "healthy",
 		})

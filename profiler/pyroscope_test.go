@@ -1,60 +1,58 @@
 package profiler
 
 import (
+	"bytes"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
 )
 
+// newIngestServer returns a fake Pyroscope server that accepts every request.
+func newIngestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 func TestNewPyroscopeProfiler(t *testing.T) {
+	t.Parallel()
+
 	cfg := config.Config{
 		ApplicationName: "test-app",
 		ServerAddress:   "localhost:4040",
 		Backend:         core.PyroscopeBackend,
 	}
 
-	profiler, err := NewPyroscopeProfiler(cfg)
+	p, err := NewPyroscopeProfiler(cfg)
 	if err != nil {
-		t.Errorf("NewPyroscopeProfiler returned error: %v", err)
+		t.Fatalf("NewPyroscopeProfiler returned error: %v", err)
 	}
-
-	if profiler.config.ApplicationName != "test-app" {
-		t.Errorf("Expected ApplicationName 'test-app', got '%s'", profiler.config.ApplicationName)
+	if p.config.ApplicationName != "test-app" {
+		t.Errorf("ApplicationName = %q, want %q", p.config.ApplicationName, "test-app")
 	}
-
-	if profiler.Name() != "pyroscope" {
-		t.Errorf("Expected Name 'pyroscope', got '%s'", profiler.Name())
+	if p.Name() != "pyroscope" {
+		t.Errorf("Name() = %q, want %q", p.Name(), "pyroscope")
 	}
-}
-
-func TestPyroscopeProfilerName(t *testing.T) {
-	cfg := config.Config{}
-	profiler, _ := NewPyroscopeProfiler(cfg)
-
-	if profiler.Name() != "pyroscope" {
-		t.Errorf("Expected Name 'pyroscope', got '%s'", profiler.Name())
-	}
-}
-
-func TestPyroscopeProfilerIsRunning(t *testing.T) {
-	cfg := config.Config{}
-	profiler, _ := NewPyroscopeProfiler(cfg)
-
-	// Initially should not be running
-	if profiler.IsRunning() {
-		t.Error("PyroscopeProfiler should not be running initially")
+	if p.IsRunning() {
+		t.Error("new profiler must not be running")
 	}
 }
 
 func TestConvertProfileType(t *testing.T) {
-	cfg := config.Config{}
-	profiler, _ := NewPyroscopeProfiler(cfg)
+	t.Parallel()
 
-	// Test each profile type conversion
-	testCases := []struct {
-		input    core.ProfileType
-		expected bool
+	p, _ := NewPyroscopeProfiler(config.Config{})
+	tests := []struct {
+		input core.ProfileType
+		want  bool
 	}{
 		{core.ProfileCPU, true},
 		{core.ProfileAllocObjects, true},
@@ -68,15 +66,186 @@ func TestConvertProfileType(t *testing.T) {
 		{core.ProfileBlockDuration, true},
 		{core.ProfileType("invalid"), false},
 	}
+	for _, tc := range tests {
+		t.Run(string(tc.input), func(t *testing.T) {
+			t.Parallel()
+			got, ok := p.convertProfileType(tc.input)
+			if ok != tc.want {
+				t.Fatalf("convertProfileType(%q) ok = %v, want %v", tc.input, ok, tc.want)
+			}
+			if ok && got == "" {
+				t.Errorf("convertProfileType(%q) returned empty pyroscope type", tc.input)
+			}
+		})
+	}
+}
 
-	for _, tc := range testCases {
-		_, ok := profiler.convertProfileType(tc.input)
-		if ok != tc.expected {
-			t.Errorf("convertProfileType(%s) = %v, want %v", tc.input, ok, tc.expected)
+func TestFormatServerAddressAsURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, in, want string
+		wantErr        bool
+	}{
+		{name: "ip and port", in: "127.0.0.1:4040", want: "http://127.0.0.1:4040"},
+		{name: "http url", in: "http://pyroscope:4040", want: "http://pyroscope:4040"},
+		{name: "https url", in: "https://pyroscope.example.com", want: "https://pyroscope.example.com"},
+		{name: "bare host", in: "pyroscope", want: "http://pyroscope"},
+		{name: "invalid", in: "bad host\x7f", want: "bad host\x7f", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := formatServerAddressAsURL(tc.in)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// SUSPECTED BUG: url.Parse("localhost:4040") yields scheme "localhost", so
+// formatServerAddressAsURL returns hostname:port addresses unchanged (no http://).
+func TestFormatServerAddressAsURLHostnameWithPort(t *testing.T) {
+	t.Skip("known bug: hostname:port is mistaken for a URL scheme")
+	got, _ := formatServerAddressAsURL("localhost:4040")
+	if got != "http://localhost:4040" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestPyroscopeLogger(t *testing.T) {
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	l := pyroscopeLogger{}
+	if got := l.handleMessage("  hello: world "); got != "profilego - hello" {
+		t.Errorf("handleMessage = %q", got)
+	}
+	l.Infof("info-plain")
+	l.Debugf("debug-plain")
+	l.Errorf("error-plain")
+	l.Infof("info-args", "x")
+	l.Debugf("debug-args", "x")
+	l.Errorf("error-args", "x")
+
+	out := buf.String()
+	for _, want := range []string{"profilego - info-plain", "profilego - debug-plain", "level=ERROR", "profilego - error-plain", "profilego - info-args [x]"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log output missing %q:\n%s", want, out)
 		}
 	}
 }
 
-// Note: We don't test Start/Stop/Pause/Resume extensively since they interact with external services
-// and would require mocking the pyroscope library which is complex.
-// The important logic is covered in the conversion and helper methods.
+// Pyroscope starts process-global runtime profiling, so lifecycle tests are not parallel.
+func TestPyroscopeProfilerLifecycle(t *testing.T) {
+	srv := newIngestServer(t)
+	p, err := NewPyroscopeProfiler(config.Config{
+		ApplicationName: "lifecycle-app",
+		ServerAddress:   srv.URL,
+		Tags:            map[string]string{"env": "test"},
+		ProfileTypes:    []core.ProfileType{core.ProfileAllocObjects, core.ProfileGoroutines, "bogus"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+
+	// Stop/Pause before Start are no-ops.
+	if err := p.Stop(ctx); err != nil {
+		t.Fatalf("Stop before Start: %v", err)
+	}
+	if err := p.Pause(ctx); err != nil {
+		t.Fatalf("Pause before Start: %v", err)
+	}
+
+	if err := p.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if !p.IsRunning() {
+		t.Fatal("expected running after Start")
+	}
+	// Second Start is a no-op.
+	if err := p.Start(ctx); err != nil {
+		t.Fatalf("second Start: %v", err)
+	}
+
+	if err := p.Pause(ctx); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	if p.IsRunning() {
+		t.Fatal("expected stopped after Pause")
+	}
+
+	if err := p.Resume(ctx); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if !p.IsRunning() {
+		t.Fatal("expected running after Resume")
+	}
+
+	if err := p.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if p.IsRunning() {
+		t.Fatal("expected stopped after Stop")
+	}
+}
+
+func TestPyroscopeProfilerStartErrors(t *testing.T) {
+	t.Run("memory limit exceeded", func(t *testing.T) {
+		p, _ := NewPyroscopeProfiler(config.Config{
+			ApplicationName: "mem-app",
+			ServerAddress:   "localhost:4040",
+			MemoryLimitMB:   1, // the test binary always uses more than 1 MB
+		})
+		if err := p.Start(t.Context()); err == nil {
+			_ = p.Stop(t.Context())
+			t.Fatal("expected memory limit error")
+		}
+		if p.IsRunning() {
+			t.Error("must not be running after failed Start")
+		}
+	})
+
+	t.Run("invalid server address", func(t *testing.T) {
+		p, _ := NewPyroscopeProfiler(config.Config{
+			ApplicationName: "addr-app",
+			ServerAddress:   "bad host\x7f",
+		})
+		err := p.Start(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "failed to format server address") {
+			t.Fatalf("err = %v, want format error", err)
+		}
+	})
+
+	t.Run("missing application name", func(t *testing.T) {
+		p, _ := NewPyroscopeProfiler(config.Config{ServerAddress: "localhost:4040"})
+		if err := p.Start(t.Context()); err == nil {
+			_ = p.Stop(t.Context())
+			t.Fatal("expected pyroscope to reject empty application name")
+		}
+	})
+}
+
+func TestPyroscopeProfilerTLSFlagsAccepted(t *testing.T) {
+	srv := newIngestServer(t)
+	p, _ := NewPyroscopeProfiler(config.Config{
+		ApplicationName: "tls-app",
+		ServerAddress:   srv.URL,
+		EnableTLS:       true,
+		SkipTLSVerify:   true,
+		ProfileTypes:    []core.ProfileType{core.ProfileGoroutines},
+	})
+	if err := p.Start(t.Context()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := p.Stop(t.Context()); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}

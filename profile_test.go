@@ -1,0 +1,156 @@
+package profilego
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/wasilak/profilego/config"
+	"github.com/wasilak/profilego/core"
+)
+
+func TestLegacyInitValidation(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  Config
+	}{
+		{"missing application name", Config{Type: "pprof"}},
+		{"unknown type", Config{ApplicationName: "app", Type: "datadog"}},
+		{"empty type", Config{ApplicationName: "app"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resetGlobals(t)
+			if err := Init(tc.cfg); err == nil {
+				t.Fatal("expected validation error")
+			}
+			if profilerManager != nil {
+				t.Error("validation failure must not initialise the profiler")
+			}
+		})
+	}
+}
+
+func TestToNewConfig(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		legacyType  string
+		wantBackend core.BackendType
+	}{
+		{"pyroscope", core.PyroscopeBackend},
+		{"pprof", core.PprofBackend},
+	}
+	for _, tc := range tests {
+		t.Run(tc.legacyType, func(t *testing.T) {
+			t.Parallel()
+			in := Config{ApplicationName: "app", ServerAddress: "host:4040", Type: tc.legacyType, Tags: map[string]string{"a": "b"}}
+			got := in.toNewConfig()
+
+			if got.Backend != tc.wantBackend || got.ApplicationName != "app" || got.ServerAddress != "host:4040" {
+				t.Errorf("unexpected conversion: %+v", got)
+			}
+			if got.Tags["a"] != "b" {
+				t.Errorf("tags not copied: %v", got.Tags)
+			}
+			if got.InitialState != core.ProfilingEnabled {
+				t.Errorf("InitialState = %q, want enabled", got.InitialState)
+			}
+			if !slices.Equal(got.ProfileTypes, config.DefaultConfig.ProfileTypes) {
+				t.Errorf("ProfileTypes = %v, want the full default set", got.ProfileTypes)
+			}
+		})
+	}
+}
+
+func TestInitWithConfigErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  config.Config
+	}{
+		{"unsupported backend", config.Config{ApplicationName: "app", Backend: "nope"}},
+		{"empty backend", config.Config{ApplicationName: "app"}},
+		{"pyroscope without address", config.Config{ApplicationName: "app", Backend: core.PyroscopeBackend}},
+		{"missing application name", config.Config{Backend: core.PprofBackend}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resetGlobals(t)
+			ctx, err := InitWithConfig(t.Context(), tc.cfg)
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if ctx != nil {
+				t.Errorf("ctx = %v, want nil on error", ctx)
+			}
+		})
+	}
+}
+
+func TestInitWithConfigContext(t *testing.T) {
+	t.Run("passes the caller context through", func(t *testing.T) {
+		resetGlobals(t)
+		type ctxKey struct{}
+		in := context.WithValue(t.Context(), ctxKey{}, 1)
+		got, err := InitWithConfig(in, config.Config{ApplicationName: "app", Backend: core.PprofBackend})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != in || Context() != in {
+			t.Error("returned and global context must be the caller's context")
+		}
+	})
+
+	t.Run("nil context falls back to Background", func(t *testing.T) {
+		resetGlobals(t)
+		//nolint:staticcheck // nil context is documented behaviour
+		got, err := InitWithConfig(nil, config.Config{ApplicationName: "app", Backend: core.PprofBackend})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == nil || got.Err() != nil {
+			t.Errorf("ctx = %v, want live background context", got)
+		}
+	})
+}
+
+func TestStateWithoutInit(t *testing.T) {
+	resetGlobals(t)
+
+	if IsRunning() {
+		t.Error("IsRunning must be false before init")
+	}
+	if err := Start(); err == nil {
+		t.Error("Start must fail before init")
+	}
+	if err := Stop(); err != nil {
+		t.Errorf("Stop before init must be a no-op, got %v", err)
+	}
+	if Context() == nil {
+		t.Error("Context must never be nil")
+	}
+}
+
+func TestIsRunningAfterInit(t *testing.T) {
+	resetGlobals(t)
+	// InitialState is zero (not "enabled"), so no real profiling starts.
+	initBackend(t, core.PprofBackend)
+	if !IsRunning() {
+		t.Error("manager reports running after Init")
+	}
+}
+
+// SUSPECTED BUG: manager.Start/Stop deadlock (RLock then Lock on the same goroutine),
+// so profilego.Start and profilego.Stop hang once the profiler is initialised.
+func TestStartStopAfterInit(t *testing.T) {
+	t.Skip("known bug: ProfilerManager.Start/Stop self-deadlock")
+
+	resetGlobals(t)
+	initBackend(t, core.PprofBackend)
+	if err := Stop(t.Context()); err != nil || IsRunning() {
+		t.Fatalf("Stop: err=%v running=%v", err, IsRunning())
+	}
+	if err := Start(); err != nil || !IsRunning() {
+		t.Fatalf("Start: err=%v running=%v", err, IsRunning())
+	}
+}

@@ -2,164 +2,255 @@ package manager
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
 )
 
-// TestProfiler is a test implementation of the Profiler interface
-type TestProfiler struct {
-	name    string
-	started bool
-	paused  bool
+// fakeProfiler is a test implementation of core.Profiler.
+type fakeProfiler struct {
+	mu       sync.Mutex
+	name     string
+	started  bool
+	paused   bool
+	startErr error
+	stopErr  error
 }
 
-func (t *TestProfiler) Start(ctx context.Context) error {
-	t.started = true
+func (f *fakeProfiler) Start(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.startErr != nil {
+		return f.startErr
+	}
+	f.started = true
 	return nil
 }
 
-func (t *TestProfiler) Stop(ctx context.Context) error {
-	t.started = false
+func (f *fakeProfiler) Stop(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stopErr != nil {
+		return f.stopErr
+	}
+	f.started = false
 	return nil
 }
 
-func (t *TestProfiler) Pause(ctx context.Context) error {
-	t.paused = true
+func (f *fakeProfiler) Pause(context.Context) error {
+	f.mu.Lock()
+	f.paused = true
+	f.mu.Unlock()
 	return nil
 }
-
-func (t *TestProfiler) Resume(ctx context.Context) error {
-	t.paused = false
+func (f *fakeProfiler) Resume(context.Context) error {
+	f.mu.Lock()
+	f.paused = false
+	f.mu.Unlock()
 	return nil
 }
-
-func (t *TestProfiler) IsRunning() bool {
-	return t.started && !t.paused
+func (f *fakeProfiler) IsRunning() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.started && !f.paused
 }
+func (f *fakeProfiler) Name() string { return f.name }
 
-func (t *TestProfiler) Name() string {
-	return t.name
+var _ core.Profiler = (*fakeProfiler)(nil)
+
+func testConfig() config.Config {
+	return config.Config{
+		ApplicationName: "test-app",
+		ServerAddress:   "localhost:4040",
+		Backend:         core.PyroscopeBackend,
+		InitialState:    core.ProfilingEnabled,
+	}
 }
 
 func TestNewProfilerManager(t *testing.T) {
-	cfg := config.Config{
-		ApplicationName: "test-app",
-		Backend:         core.PyroscopeBackend,
+	t.Parallel()
+
+	m := NewProfilerManager(testConfig())
+	if m.AppName() != "test-app" || m.ServerAddress() != "localhost:4040" || m.Backend() != core.PyroscopeBackend {
+		t.Errorf("getters returned unexpected values: %q %q %q", m.AppName(), m.ServerAddress(), m.Backend())
 	}
-
-	manager := NewProfilerManager(cfg)
-
-	if manager.config.ApplicationName != "test-app" {
-		t.Errorf("Expected ApplicationName 'test-app', got '%s'", manager.config.ApplicationName)
+	if len(m.profilers) != 0 {
+		t.Errorf("expected no profilers, got %d", len(m.profilers))
 	}
-
-	if len(manager.profilers) != 0 {
-		t.Errorf("Expected empty profilers map, got %d profilers", len(manager.profilers))
+	if m.IsRunning() {
+		t.Error("manager must not be running initially")
 	}
-
-	if manager.running {
-		t.Error("Manager should not be running initially")
+	if m.ctx.Err() != nil {
+		t.Error("manager context must be live initially")
 	}
 }
 
 func TestAddProfiler(t *testing.T) {
-	cfg := config.Config{
-		ApplicationName: "test-app",
-		Backend:         core.PyroscopeBackend,
+	t.Parallel()
+
+	t.Run("duplicate name rejected", func(t *testing.T) {
+		t.Parallel()
+		m := NewProfilerManager(testConfig())
+		p := &fakeProfiler{name: "test1"}
+		if err := m.AddProfiler(p); err != nil {
+			t.Fatalf("AddProfiler: %v", err)
+		}
+		if len(m.profilers) != 1 {
+			t.Fatalf("got %d profilers, want 1", len(m.profilers))
+		}
+		var mErr *ManagerError
+		if err := m.AddProfiler(p); !errors.As(err, &mErr) || mErr.Operation != "AddProfiler" {
+			t.Fatalf("duplicate add err = %v, want ManagerError(AddProfiler)", err)
+		}
+		if p.IsRunning() {
+			t.Error("profiler must not start while manager is not running")
+		}
+	})
+
+	t.Run("starts when manager running and enabled", func(t *testing.T) {
+		t.Parallel()
+		m := NewProfilerManager(testConfig())
+		m.running = true
+		p := &fakeProfiler{name: "live"}
+		if err := m.AddProfiler(p); err != nil {
+			t.Fatal(err)
+		}
+		if !p.IsRunning() {
+			t.Error("profiler should be started by AddProfiler")
+		}
+	})
+
+	t.Run("stays stopped when initial state disabled", func(t *testing.T) {
+		t.Parallel()
+		cfg := testConfig()
+		cfg.InitialState = core.ProfilingDisabled
+		m := NewProfilerManager(cfg)
+		m.running = true
+		p := &fakeProfiler{name: "idle"}
+		if err := m.AddProfiler(p); err != nil {
+			t.Fatal(err)
+		}
+		if p.IsRunning() {
+			t.Error("profiler must stay stopped when InitialState is disabled")
+		}
+	})
+
+	t.Run("start error propagated", func(t *testing.T) {
+		t.Parallel()
+		m := NewProfilerManager(testConfig())
+		m.running = true
+		want := errors.New("start failed")
+		if err := m.AddProfiler(&fakeProfiler{name: "bad", startErr: want}); !errors.Is(err, want) {
+			t.Fatalf("err = %v, want %v", err, want)
+		}
+	})
+}
+
+func TestInit(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		mutate  func(*config.Config)
+		wantOp  string
+		wantMsg string
+	}{
+		{"missing app name", func(c *config.Config) { c.ApplicationName = "" }, "validateConfig", "application name not provided"},
+		{"missing server address", func(c *config.Config) { c.ServerAddress = "" }, "validateConfig", "server address not provided for backend: pyroscope"},
+		{"unsupported backend", func(c *config.Config) { c.Backend = "nope" }, "createProfiler", "unsupported backend type: nope"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := testConfig()
+			tc.mutate(&cfg)
+			m := NewProfilerManager(cfg)
+			err := m.Init()
+			var mErr *ManagerError
+			if !errors.As(err, &mErr) {
+				t.Fatalf("err = %v, want *ManagerError", err)
+			}
+			if mErr.Operation != tc.wantOp || mErr.Message != tc.wantMsg {
+				t.Errorf("got %+v, want op=%q msg=%q", mErr, tc.wantOp, tc.wantMsg)
+			}
+			if m.IsRunning() {
+				t.Error("failed Init must leave manager stopped")
+			}
+		})
 	}
 
-	manager := NewProfilerManager(cfg)
-
-	profiler := &TestProfiler{name: "test1"}
-	err := manager.AddProfiler(profiler)
-	if err != nil {
-		t.Errorf("AddProfiler returned error: %v", err)
-	}
-
-	if len(manager.profilers) != 1 {
-		t.Errorf("Expected 1 profiler, got %d", len(manager.profilers))
-	}
-
-	// Try adding the same profiler again
-	err = manager.AddProfiler(profiler)
-	if err == nil {
-		t.Error("Adding duplicate profiler should return error")
+	for _, backend := range []core.BackendType{core.PyroscopeBackend, core.PprofBackend} {
+		t.Run("disabled "+string(backend), func(t *testing.T) {
+			t.Parallel()
+			cfg := testConfig()
+			cfg.Backend = backend
+			cfg.InitialState = core.ProfilingDisabled
+			m := NewProfilerManager(cfg)
+			if err := m.Init(); err != nil {
+				t.Fatalf("Init: %v", err)
+			}
+			if !m.IsRunning() {
+				t.Error("manager is marked running after Init")
+			}
+			p, ok := m.profilers[string(backend)]
+			if !ok {
+				t.Fatalf("profiler %q not registered", backend)
+			}
+			if p.IsRunning() {
+				t.Error("profiler must not be started when InitialState is disabled")
+			}
+		})
 	}
 }
 
-func TestIsRunning(t *testing.T) {
-	cfg := config.Config{
-		ApplicationName: "test-app",
-		Backend:         core.PyroscopeBackend,
+// SUSPECTED BUG: Start and Stop take pm.mu.RLock (deferred) and then pm.mu.Lock on
+// the same goroutine, which deadlocks. Un-skip once fixed.
+func TestStartStopDeadlock(t *testing.T) {
+	t.Skip("known bug: ProfilerManager.Start/Stop self-deadlock (RLock then Lock)")
+
+	m := NewProfilerManager(testConfig())
+	p := &fakeProfiler{name: "p"}
+	_ = m.AddProfiler(p)
+	if err := m.Start(); err != nil || !p.IsRunning() || !m.IsRunning() {
+		t.Fatalf("Start: err=%v", err)
 	}
-
-	manager := NewProfilerManager(cfg)
-
-	// Should not be running initially
-	if manager.IsRunning() {
-		t.Error("Manager should not be running initially")
-	}
-
-	// Set running to true manually for test
-	manager.mu.Lock()
-	manager.running = true
-	manager.mu.Unlock()
-
-	// Should be running now
-	if !manager.IsRunning() {
-		t.Error("Manager should be running after setting to true")
+	if err := m.Stop(); err != nil || p.IsRunning() || m.IsRunning() || m.ctx.Err() == nil {
+		t.Fatalf("Stop: err=%v", err)
 	}
 }
 
 func TestManagerError(t *testing.T) {
-	err := &ManagerError{
-		Operation: "test",
-		Message:   "test message",
-	}
+	t.Parallel()
 
-	expected := "manager error (test): test message"
-	if err.Error() != expected {
-		t.Errorf("Expected error '%s', got '%s'", expected, err.Error())
+	err := &ManagerError{Operation: "test", Message: "test message"}
+	if want := "manager error (test): test message"; err.Error() != want {
+		t.Errorf("Error() = %q, want %q", err.Error(), want)
 	}
 }
 
 func TestConcurrentAccess(t *testing.T) {
-	cfg := config.Config{
-		ApplicationName: "test-app",
-		Backend:         core.PyroscopeBackend,
+	t.Parallel()
+
+	m := NewProfilerManager(testConfig())
+	if err := m.AddProfiler(&fakeProfiler{name: "concurrent"}); err != nil {
+		t.Fatal(err)
 	}
 
-	manager := NewProfilerManager(cfg)
-
-	// Add a profiler
-	profiler := &TestProfiler{name: "concurrent-test"}
-	manager.AddProfiler(profiler)
-
-	// Run multiple goroutines to test concurrent access
-	errChan := make(chan error, 10)
-
-	for i := 0; i < 10; i++ {
-		go func() {
-			// Test reading IsRunning safely
-			running := manager.IsRunning()
-			_ = running // Just to check if it panics
-
-			// Test that no panic occurs when accessing the manager
-			manager.mu.RLock()
-			_ = len(manager.profilers)
-			manager.mu.RUnlock()
-
-			errChan <- nil
-		}()
+	var wg sync.WaitGroup
+	for i := range 10 {
+		wg.Go(func() {
+			_ = m.IsRunning()
+			_ = m.AppName()
+			_ = m.Backend()
+			_ = m.AddProfiler(&fakeProfiler{name: string(rune('a' + i))})
+		})
 	}
+	wg.Wait()
 
-	// Wait for all goroutines to finish
-	for i := 0; i < 10; i++ {
-		err := <-errChan
-		if err != nil {
-			t.Errorf("Concurrent access caused error: %v", err)
-		}
+	if got := len(m.profilers); got != 11 {
+		t.Errorf("got %d profilers, want 11", got)
 	}
 }
