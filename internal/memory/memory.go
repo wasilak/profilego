@@ -120,12 +120,14 @@ func getCurrentMemoryUsage() uint64 {
 	return m.Sys
 }
 
-// CheckMemoryLimit returns an error if memory usage exceeds the limit
+// CheckMemoryLimit returns an error if the live heap (MemStats.HeapAlloc) exceeds the limit.
+// It does not use MemStats.Sys: Sys never shrinks, so a process that once used a lot of memory
+// would be refused for good.
 func CheckMemoryLimit(limitMB int64) error {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 
-	currentMB := float64(m.Sys) / (1024 * 1024)
+	currentMB := float64(m.HeapAlloc) / (1024 * 1024)
 
 	if currentMB > float64(limitMB) {
 		return &MemoryError{

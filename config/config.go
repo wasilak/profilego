@@ -25,9 +25,8 @@ type Config struct {
 	// InitialState specifies whether profiling starts enabled or disabled
 	InitialState core.ProfilingState `json:"initial_state" env:"PROFILEGO_INITIAL_STATE"`
 
-	// MemoryLimitMB specifies the maximum memory usage in MB. Start compares it with the memory
-	// the Go runtime obtained from the OS (MemStats.Sys), which does not shrink when the program
-	// frees memory: DefaultConfig's 50 refuses to start in a process that once used more.
+	// MemoryLimitMB specifies the maximum memory usage in MB. Start compares it with the live
+	// heap (MemStats.HeapAlloc). Memory the program already freed does not count. 0 means no limit.
 	MemoryLimitMB int64 `json:"memory_limit_mb" env:"PROFILEGO_MEMORY_LIMIT_MB"`
 
 	// LogLevel specifies the log level for profiler logs

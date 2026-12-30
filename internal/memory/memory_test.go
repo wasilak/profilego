@@ -2,6 +2,8 @@ package memory
 
 import (
 	"errors"
+	"runtime"
+	"runtime/debug"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -94,12 +96,33 @@ func TestCheckMemoryLimit(t *testing.T) {
 		t.Fatalf("huge limit must pass: %v", err)
 	}
 
+	live := make([]byte, 8<<20) // keep a few MB of live heap above the 1 MB limit
+	for i := 0; i < len(live); i += 4096 {
+		live[i] = 1
+	}
 	err := CheckMemoryLimit(1)
+	runtime.KeepAlive(live)
 	var memErr *MemoryError
 	if !errors.As(err, &memErr) {
 		t.Fatalf("err = %v, want *MemoryError", err)
 	}
 	if memErr.LimitMB != 1 || memErr.CurrentMB <= 1 || memErr.Error() == "" {
 		t.Errorf("unexpected MemoryError: %+v", memErr)
+	}
+}
+
+// Memory the program already freed must not count against the limit.
+func TestCheckMemoryLimitIgnoresFreedMemory(t *testing.T) {
+	ballast := make([]byte, 120<<20)
+	for i := 0; i < len(ballast); i += 4096 {
+		ballast[i] = 1
+	}
+	runtime.KeepAlive(ballast)
+	ballast = nil
+	runtime.GC()
+	debug.FreeOSMemory()
+
+	if err := CheckMemoryLimit(100); err != nil {
+		t.Fatalf("CheckMemoryLimit(100) after freeing 120 MB: %v", err)
 	}
 }
