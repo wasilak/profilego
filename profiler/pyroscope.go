@@ -129,6 +129,20 @@ func newTLSClient(cfg config.Config) (*http.Client, error) {
 	return &http.Client{Transport: transport}, nil
 }
 
+// stopWithContext calls profiler.Stop, which pyroscope-go does not let us cancel (it may wait for
+// a final upload). When ctx ends first, it returns ctx.Err() and leaves the stop running.
+func stopWithContext(ctx context.Context, profiler *pyroscope.Profiler) error {
+	done := make(chan error, 1)
+	go func() { done <- profiler.Stop() }()
+
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("stopping the Pyroscope profiler: %w", ctx.Err())
+	}
+}
+
 // PyroscopeProfiler implements the Profiler interface for Pyroscope
 type PyroscopeProfiler struct {
 	mu       sync.RWMutex
@@ -227,14 +241,11 @@ func (pp *PyroscopeProfiler) Stop(ctx context.Context) error {
 		return nil
 	}
 
-	err := pp.profiler.Stop()
-	if err != nil {
-		return err
-	}
-
+	// The profiler is released even when ctx ends first: the stop then finishes in the background.
+	err := stopWithContext(ctx, pp.profiler)
 	pp.profiler = nil
 	pp.running = false
-	return nil
+	return err
 }
 
 // Pause temporarily stops profiling
@@ -247,14 +258,11 @@ func (pp *PyroscopeProfiler) Pause(ctx context.Context) error {
 		return nil
 	}
 
-	err := pp.profiler.Stop()
-	if err != nil {
-		return err
-	}
-
+	// The profiler is released even when ctx ends first: the stop then finishes in the background.
+	err := stopWithContext(ctx, pp.profiler)
 	pp.profiler = nil
 	pp.running = false
-	return nil
+	return err
 }
 
 // Resume after pause

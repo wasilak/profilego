@@ -14,6 +14,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    # A real Pyroscope server for the integration test.
+    services:
+      pyroscope:
+        image: grafana/pyroscope:latest
+        ports:
+          - 14040:4040
+
     steps:
       - uses: actions/checkout@v7
 
@@ -26,5 +33,11 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Wait for Pyroscope
+        # Pyroscope reports ready only about 30 s after it starts.
+        run: curl --silent --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:14040/ready
+
       - name: Run tests
+        env:
+          PROFILEGO_TEST_PYROSCOPE_ADDR: http://127.0.0.1:14040
         run: go test -race -count=1 -timeout 300s ./...
