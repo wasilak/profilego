@@ -21,6 +21,7 @@ type PprofProfiler struct {
 	config  config.Config
 	running bool
 	stopCh  chan struct{}
+	cpuFile *os.File
 }
 
 // NewPprofProfiler creates a new pprof profiler
@@ -36,7 +37,6 @@ func NewPprofProfiler(cfg config.Config) (*PprofProfiler, error) {
 
 	pp := &PprofProfiler{
 		config: finalConfig,
-		stopCh: make(chan struct{}),
 	}
 
 	return pp, nil
@@ -72,8 +72,10 @@ func (pp *PprofProfiler) Start(ctx context.Context) error {
 				return err
 			}
 			if err := pprof.StartCPUProfile(f); err != nil {
+				_ = f.Close()
 				return err
 			}
+			pp.cpuFile = f
 		case core.ProfileGoroutines:
 			// Goroutine profiling is ongoing, no need to start
 			slog.DebugContext(ctx, "Goroutine profiling is ongoing")
@@ -87,7 +89,8 @@ func (pp *PprofProfiler) Start(ctx context.Context) error {
 	pp.running = true
 
 	// Start a goroutine to periodically profile if needed
-	go pp.profileLoop()
+	pp.stopCh = make(chan struct{})
+	go pp.profileLoop(pp.stopCh)
 
 	return nil
 }
@@ -97,8 +100,23 @@ func (pp *PprofProfiler) Stop(ctx context.Context) error {
 	pp.mu.Lock()
 	defer pp.mu.Unlock()
 
+	pp.stopLocked()
+	return nil
+}
+
+// Pause temporarily stops profiling and releases all resources; Resume starts again
+func (pp *PprofProfiler) Pause(ctx context.Context) error {
+	pp.mu.Lock()
+	defer pp.mu.Unlock()
+
+	pp.stopLocked()
+	return nil
+}
+
+// stopLocked stops profiling and releases resources; pp.mu must be held
+func (pp *PprofProfiler) stopLocked() {
 	if !pp.running {
-		return nil
+		return
 	}
 
 	// Stop profiling based on configured profile types
@@ -113,31 +131,15 @@ func (pp *PprofProfiler) Stop(ctx context.Context) error {
 		}
 	}
 
-	// Notify the profile loop to stop
+	if pp.cpuFile != nil {
+		_ = pp.cpuFile.Close()
+		pp.cpuFile = nil
+	}
+
+	// Notify the profile loop to stop (stopCh is recreated by Start)
 	close(pp.stopCh)
 
 	pp.running = false
-	return nil
-}
-
-// Pause temporarily stops profiling
-func (pp *PprofProfiler) Pause(ctx context.Context) error {
-	pp.mu.Lock()
-	defer pp.mu.Unlock()
-
-	if !pp.running {
-		return nil
-	}
-
-	// Stop only CPU profiling during pause
-	for _, profileType := range pp.config.ProfileTypes {
-		if profileType == core.ProfileCPU {
-			pprof.StopCPUProfile()
-		}
-	}
-
-	pp.running = false
-	return nil
 }
 
 // Resume after pause
@@ -153,7 +155,7 @@ func (pp *PprofProfiler) IsRunning() bool {
 }
 
 // profileLoop runs profiling operations in a loop
-func (pp *PprofProfiler) profileLoop() {
+func (pp *PprofProfiler) profileLoop(stopCh <-chan struct{}) {
 	ticker := time.NewTicker(10 * time.Second) // Profile every 10 seconds
 	defer ticker.Stop()
 
@@ -162,7 +164,7 @@ func (pp *PprofProfiler) profileLoop() {
 		case <-ticker.C:
 			// Perform periodic profiling tasks if needed
 			// For pprof, most profiling is done through runtime
-		case <-pp.stopCh:
+		case <-stopCh:
 			// Stop the profiling loop
 			return
 		}

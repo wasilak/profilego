@@ -91,6 +91,11 @@ func TestFormatServerAddressAsURL(t *testing.T) {
 		{name: "http url", in: "http://pyroscope:4040", want: "http://pyroscope:4040"},
 		{name: "https url", in: "https://pyroscope.example.com", want: "https://pyroscope.example.com"},
 		{name: "bare host", in: "pyroscope", want: "http://pyroscope"},
+		{name: "hostname and port", in: "localhost:4040", want: "http://localhost:4040"},
+		{name: "ipv4 and port", in: "10.0.0.1:4040", want: "http://10.0.0.1:4040"},
+		{name: "http url with port", in: "http://x:4040", want: "http://x:4040"},
+		{name: "https host only", in: "https://x", want: "https://x"},
+		{name: "empty", in: "", want: "http://"},
 		{name: "invalid", in: "bad host\x7f", want: "bad host\x7f", wantErr: true},
 	}
 	for _, tc := range tests {
@@ -107,16 +112,6 @@ func TestFormatServerAddressAsURL(t *testing.T) {
 	}
 }
 
-// SUSPECTED BUG: url.Parse("localhost:4040") yields scheme "localhost", so
-// formatServerAddressAsURL returns hostname:port addresses unchanged (no http://).
-func TestFormatServerAddressAsURLHostnameWithPort(t *testing.T) {
-	t.Skip("known bug: hostname:port is mistaken for a URL scheme")
-	got, _ := formatServerAddressAsURL("localhost:4040")
-	if got != "http://localhost:4040" {
-		t.Errorf("got %q", got)
-	}
-}
-
 func TestPyroscopeLogger(t *testing.T) {
 	var buf bytes.Buffer
 	orig := slog.Default()
@@ -124,18 +119,18 @@ func TestPyroscopeLogger(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(orig) })
 
 	l := pyroscopeLogger{}
-	if got := l.handleMessage("  hello: world "); got != "profilego - hello" {
+	if got := l.handleMessage("  hello: world "); got != "profilego - hello: world" {
 		t.Errorf("handleMessage = %q", got)
 	}
 	l.Infof("info-plain")
 	l.Debugf("debug-plain")
 	l.Errorf("error-plain")
-	l.Infof("info-args", "x")
-	l.Debugf("debug-args", "x")
-	l.Errorf("error-args", "x")
+	l.Infof("info-args: %s %d", "x", 7)
+	l.Debugf("debug-args: %s", "y")
+	l.Errorf("error-args: %v", "z")
 
 	out := buf.String()
-	for _, want := range []string{"profilego - info-plain", "profilego - debug-plain", "level=ERROR", "profilego - error-plain", "profilego - info-args [x]"} {
+	for _, want := range []string{"profilego - info-plain", "profilego - debug-plain", "level=ERROR", "profilego - error-plain", "profilego - info-args: x 7", "profilego - debug-args: y", "profilego - error-args: z"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log output missing %q:\n%s", want, out)
 		}

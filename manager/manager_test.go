@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
@@ -206,19 +207,26 @@ func TestInit(t *testing.T) {
 	}
 }
 
-// SUSPECTED BUG: Start and Stop take pm.mu.RLock (deferred) and then pm.mu.Lock on
-// the same goroutine, which deadlocks. Un-skip once fixed.
+// Start and Stop must not deadlock (regression: RLock then Lock on one goroutine).
 func TestStartStopDeadlock(t *testing.T) {
-	t.Skip("known bug: ProfilerManager.Start/Stop self-deadlock (RLock then Lock)")
-
 	m := NewProfilerManager(testConfig())
 	p := &fakeProfiler{name: "p"}
 	_ = m.AddProfiler(p)
-	if err := m.Start(); err != nil || !p.IsRunning() || !m.IsRunning() {
-		t.Fatalf("Start: err=%v", err)
-	}
-	if err := m.Stop(); err != nil || p.IsRunning() || m.IsRunning() || m.ctx.Err() == nil {
-		t.Fatalf("Stop: err=%v", err)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := m.Start(); err != nil || !p.IsRunning() || !m.IsRunning() {
+			t.Errorf("Start: err=%v", err)
+			return
+		}
+		if err := m.Stop(); err != nil || p.IsRunning() || m.IsRunning() || m.ctx.Err() == nil {
+			t.Errorf("Stop: err=%v", err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start/Stop deadlocked")
 	}
 }
 

@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	otelpyroscope "github.com/grafana/otel-profiling-go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
-	otelpyroscope "github.com/grafana/otel-profiling-go"
 
 	"github.com/wasilak/profilego/core"
 )
@@ -62,10 +62,6 @@ func handleOTelTracerProvider(ctx context.Context, tp interface{}) error {
 		return fmt.Errorf("OTelTracerProvider is not a valid trace.TracerProvider")
 	}
 
-	wrappedTP, err := WrapTracerProvider(ctx, tracerProvider)
-	if err != nil {
-		return err
-	}
-
-	return SetTracerProvider(ctx, wrappedTP)
+	// SetTracerProvider wraps the provider itself; wrapping here too would double-wrap.
+	return SetTracerProvider(ctx, tracerProvider)
 }

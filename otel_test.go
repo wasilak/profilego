@@ -1,10 +1,13 @@
 package profilego
 
 import (
+	"context"
 	"testing"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/wasilak/profilego/config"
@@ -13,8 +16,60 @@ import (
 
 // All tests here mutate package globals and the global OTel provider: no t.Parallel.
 
+// depthProvider is a fake TracerProvider whose spans are sampled and count the
+// "pyroscope.profile.id" attributes set on them. Each otelpyroscope wrapper layer
+// sets that attribute once per root span, so the count equals the wrap depth.
+type depthProvider struct {
+	noop.TracerProvider
+	profileIDSets int
+}
+
+func (d *depthProvider) Tracer(string, ...trace.TracerOption) trace.Tracer {
+	return depthTracer{d: d}
+}
+
+type depthTracer struct {
+	noop.Tracer
+	d *depthProvider
+}
+
+func (t depthTracer) Start(ctx context.Context, _ string, _ ...trace.SpanStartOption) (context.Context, trace.Span) {
+	sc := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    trace.TraceID{1},
+		SpanID:     trace.SpanID{1},
+		TraceFlags: trace.FlagsSampled,
+	})
+	return ctx, &depthSpan{Span: noop.Span{}, sc: sc, d: t.d}
+}
+
+type depthSpan struct {
+	trace.Span
+	sc trace.SpanContext
+	d  *depthProvider
+}
+
+func (s *depthSpan) SpanContext() trace.SpanContext { return s.sc }
+
+func (s *depthSpan) SetAttributes(kv ...attribute.KeyValue) {
+	for _, a := range kv {
+		if a.Key == "pyroscope.profile.id" {
+			s.d.profileIDSets++
+		}
+	}
+}
+
+// wrapDepth starts one span on tp and returns how many wrapper layers touched it.
+func wrapDepth(t *testing.T, tp trace.TracerProvider, base *depthProvider) int {
+	t.Helper()
+	base.profileIDSets = 0
+	_, span := tp.Tracer("depth").Start(t.Context(), "op")
+	span.End()
+	return base.profileIDSets
+}
+
 func initBackend(t *testing.T, backend core.BackendType, mutate ...func(*config.Config)) {
 	t.Helper()
+	t.Chdir(t.TempDir()) // the pprof backend writes <app>_cpu.pprof into the working directory
 	cfg := config.Config{ApplicationName: "otel-app", Backend: backend}
 	if backend == core.PyroscopeBackend {
 		cfg.ServerAddress = "localhost:4040"
@@ -50,6 +105,19 @@ func TestWrapTracerProvider(t *testing.T) {
 			}
 			if wrapped := got != tp; wrapped != tc.wantWrapped {
 				t.Fatalf("wrapped = %v, want %v", wrapped, tc.wantWrapped)
+			}
+
+			base := &depthProvider{}
+			gotDepth, err := WrapTracerProvider(t.Context(), base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantDepth := 0
+			if tc.wantWrapped {
+				wantDepth = 1
+			}
+			if d := wrapDepth(t, gotDepth, base); d != wantDepth {
+				t.Errorf("wrap depth = %d, want %d", d, wantDepth)
 			}
 
 			// A wrapped provider must still produce working spans.
@@ -102,6 +170,14 @@ func TestSetTracerProvider(t *testing.T) {
 		if otel.GetTracerProvider() == tp {
 			t.Error("global provider should be wrapped for the pyroscope backend")
 		}
+
+		base := &depthProvider{}
+		if err := SetTracerProvider(t.Context(), base); err != nil {
+			t.Fatal(err)
+		}
+		if d := wrapDepth(t, otel.GetTracerProvider(), base); d != 1 {
+			t.Errorf("wrap depth = %d, want 1", d)
+		}
 	})
 }
 
@@ -113,6 +189,16 @@ func TestOTelTracerProviderInConfig(t *testing.T) {
 
 		if got := otel.GetTracerProvider(); got == tp || got == nil {
 			t.Errorf("global provider = %v, want a wrapper around the configured one", got)
+		}
+	})
+
+	t.Run("pyroscope wraps exactly once", func(t *testing.T) {
+		resetGlobals(t)
+		base := &depthProvider{}
+		initBackend(t, core.PyroscopeBackend, func(c *config.Config) { c.OTelTracerProvider = base })
+
+		if d := wrapDepth(t, otel.GetTracerProvider(), base); d != 1 {
+			t.Errorf("wrap depth = %d, want 1", d)
 		}
 	})
 

@@ -1,8 +1,10 @@
 package profiler
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -93,39 +95,161 @@ func TestPprofProfilerLifecycle(t *testing.T) {
 	})
 }
 
-// SUSPECTED BUG: Pause only flips running=false, so a following Stop is a no-op and
-// the profileLoop goroutine (and mutex/block rates) are never released.
-// The goroutine is intentionally left behind here, outside a synctest bubble.
-func TestPprofProfilerPauseResume(t *testing.T) {
-	t.Chdir(t.TempDir())
-
-	p, _ := NewPprofProfiler(config.Config{
-		ApplicationName: "pause-app",
+// newLifecycleProfiler builds a profiler that exercises the loop plus the mutex rate.
+func newLifecycleProfiler(t *testing.T, types ...core.ProfileType) *PprofProfiler {
+	t.Helper()
+	p, err := NewPprofProfiler(config.Config{
+		ApplicationName: "life-app",
 		MemoryLimitMB:   noMemoryLimit,
-		ProfileTypes:    []core.ProfileType{core.ProfileGoroutines},
+		ProfileTypes:    types,
 	})
-	ctx := t.Context()
-	if err := p.Start(ctx); err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Pause(ctx); err != nil {
-		t.Fatalf("Pause: %v", err)
+	return p
+}
+
+// synctest fails a test whose bubble ends with a goroutine still blocked, so a
+// leaked profileLoop is detected without sleeping.
+func TestPprofProfilerStartPauseStop(t *testing.T) {
+	t.Chdir(t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		p := newLifecycleProfiler(t, core.ProfileGoroutines, core.ProfileMutexCount)
+		ctx := t.Context()
+		if err := p.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Pause(ctx); err != nil {
+			t.Fatalf("Pause: %v", err)
+		}
+		if p.IsRunning() {
+			t.Fatal("expected not running after Pause")
+		}
+		if got := runtime.SetMutexProfileFraction(-1); got != 0 {
+			t.Errorf("mutex profile fraction after Pause = %d, want 0", got)
+		}
+		synctest.Wait() // the loop goroutine must have exited by now
+		if err := p.Stop(ctx); err != nil {
+			t.Fatalf("Stop after Pause: %v", err)
+		}
+	})
+}
+
+func TestPprofProfilerStartPauseResumeStop(t *testing.T) {
+	t.Chdir(t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		p := newLifecycleProfiler(t, core.ProfileGoroutines, core.ProfileMutexCount)
+		ctx := t.Context()
+		if err := p.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Pause(ctx); err != nil {
+			t.Fatalf("Pause: %v", err)
+		}
+		if err := p.Resume(ctx); err != nil {
+			t.Fatalf("Resume: %v", err)
+		}
+		if !p.IsRunning() {
+			t.Fatal("expected running after Resume")
+		}
+		if got := runtime.SetMutexProfileFraction(-1); got != 1 {
+			t.Errorf("mutex profile fraction after Resume = %d, want 1", got)
+		}
+		synctest.Sleep(25 * time.Second)
+		if err := p.Stop(ctx); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+		if p.IsRunning() {
+			t.Fatal("expected not running after Stop")
+		}
+		if got := runtime.SetMutexProfileFraction(-1); got != 0 {
+			t.Errorf("mutex profile fraction after Stop = %d, want 0", got)
+		}
+	})
+}
+
+func TestPprofProfilerStartStopStartStop(t *testing.T) {
+	t.Chdir(t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		p := newLifecycleProfiler(t, core.ProfileGoroutines)
+		ctx := t.Context()
+		for i := range 2 {
+			if err := p.Start(ctx); err != nil {
+				t.Fatalf("Start #%d: %v", i, err)
+			}
+			if err := p.Stop(ctx); err != nil {
+				t.Fatalf("Stop #%d: %v", i, err)
+			}
+		}
+	})
+}
+
+func openFDs(t *testing.T) int {
+	t.Helper()
+	entries, err := os.ReadDir("/dev/fd")
+	if err != nil {
+		t.Skipf("cannot list open file descriptors: %v", err)
 	}
-	if p.IsRunning() {
-		t.Fatal("expected not running after Pause")
+	return len(entries)
+}
+
+func TestPprofProfilerCPUFileClosed(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	newCPU := func(name string) *PprofProfiler {
+		p, err := NewPprofProfiler(config.Config{
+			ApplicationName: name,
+			MemoryLimitMB:   noMemoryLimit,
+			ProfileTypes:    []core.ProfileType{core.ProfileCPU},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
 	}
-	if err := p.Resume(ctx); err != nil {
-		t.Fatalf("Resume: %v", err)
-	}
-	if !p.IsRunning() {
-		t.Fatal("expected running after Resume")
-	}
-	if err := p.Stop(ctx); err != nil {
-		t.Fatalf("Stop: %v", err)
-	}
-	if p.IsRunning() {
-		t.Fatal("expected not running after Stop")
-	}
+
+	t.Run("closed on Stop and Pause", func(t *testing.T) {
+		for name, stop := range map[string]func(*PprofProfiler) error{
+			"Stop":  func(p *PprofProfiler) error { return p.Stop(t.Context()) },
+			"Pause": func(p *PprofProfiler) error { return p.Pause(t.Context()) },
+		} {
+			p := newCPU("close-" + name)
+			if err := p.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f := p.cpuFile
+			if f == nil {
+				t.Fatalf("%s: profiler does not keep the CPU profile file", name)
+			}
+			if err := stop(p); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("%s: CPU profile file still open (Close err = %v)", name, err)
+			}
+		}
+	})
+
+	t.Run("closed when StartCPUProfile fails", func(t *testing.T) {
+		first := newCPU("first")
+		if err := first.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = first.Stop(t.Context()) })
+
+		before := openFDs(t)
+		second := newCPU("second")
+		if err := second.Start(t.Context()); err == nil {
+			_ = second.Stop(t.Context())
+			t.Fatal("expected StartCPUProfile to fail while another CPU profile is active")
+		}
+		if second.IsRunning() {
+			t.Error("must not be running after failed Start")
+		}
+		if after := openFDs(t); after != before {
+			t.Errorf("open file descriptors = %d, want %d (CPU profile file leaked)", after, before)
+		}
+	})
 }
 
 func TestPprofProfilerCPUProfileWritesFile(t *testing.T) {

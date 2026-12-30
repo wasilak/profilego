@@ -80,8 +80,8 @@ func (pm *ProfilerManager) AddProfiler(profiler core.Profiler) error {
 
 // Start starts all managed profilers
 func (pm *ProfilerManager) Start() error {
-	pm.mu.RLock()
-	defer pm.mu.RUnlock()
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
 
 	for name, profiler := range pm.profilers {
 		if err := profiler.Start(pm.ctx); err != nil {
@@ -89,16 +89,14 @@ func (pm *ProfilerManager) Start() error {
 		}
 	}
 
-	pm.mu.Lock()
-	defer pm.mu.Unlock()
 	pm.running = true
 	return nil
 }
 
 // Stop stops all managed profilers
 func (pm *ProfilerManager) Stop() error {
-	pm.mu.RLock()
-	defer pm.mu.RUnlock()
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
 
 	var lastErr error
 	for name, profiler := range pm.profilers {
@@ -107,8 +105,6 @@ func (pm *ProfilerManager) Stop() error {
 		}
 	}
 
-	pm.mu.Lock()
-	defer pm.mu.Unlock()
 	pm.running = false
 
 	// Cancel the context to signal all operations to stop
@@ -123,7 +119,6 @@ func (pm *ProfilerManager) IsRunning() bool {
 	defer pm.mu.RUnlock()
 	return pm.running
 }
-
 
 // AppName returns the application name from config
 func (pm *ProfilerManager) AppName() string {

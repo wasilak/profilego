@@ -20,51 +20,41 @@ type pyroscopeLogger struct{}
 
 // Infof implements the pyroscope logger interface
 func (l pyroscopeLogger) Infof(msg string, params ...interface{}) {
-	message := l.handleMessage(msg)
 	// As a library, use debug level to avoid polluting application logs
-	// Pyroscope library passes params in a format incompatible with slog
-	// Convert to a simple formatted message to avoid slog errors
-	if len(params) > 0 {
-		slog.Debug(fmt.Sprintf(message+" %v", params))
-	} else {
-		slog.Debug(message)
-	}
+	slog.Debug(l.format(msg, params))
 }
 
 // Debugf implements the pyroscope logger interface
 func (l pyroscopeLogger) Debugf(msg string, params ...interface{}) {
-	message := l.handleMessage(msg)
-	if len(params) > 0 {
-		slog.Debug(fmt.Sprintf(message+" %v", params))
-	} else {
-		slog.Debug(message)
-	}
+	slog.Debug(l.format(msg, params))
 }
 
 // Errorf implements the pyroscope logger interface
 func (l pyroscopeLogger) Errorf(msg string, params ...interface{}) {
-	message := l.handleMessage(msg)
+	slog.Error(l.format(msg, params))
+}
+
+// format applies the printf verbs (if any params were given) and prefixes the message
+func (l pyroscopeLogger) format(msg string, params []interface{}) string {
 	if len(params) > 0 {
-		slog.Error(fmt.Sprintf(message+" %v", params))
-	} else {
-		slog.Error(message)
+		msg = fmt.Sprintf(msg, params...)
 	}
+	return l.handleMessage(msg)
 }
 
 // handleMessage formats the log message
 func (l pyroscopeLogger) handleMessage(msg string) string {
-	message := strings.TrimSpace(msg)
-	messageElements := strings.Split(message, ":")
-	return fmt.Sprintf("profilego - %s", messageElements[0])
+	return fmt.Sprintf("profilego - %s", strings.TrimSpace(msg))
 }
 
 // formatServerAddressAsURL formats a server address as a proper URL
 // If the address is already a valid URL, it returns it as-is
 // If the address is just a host:port, it adds the http:// scheme
 func formatServerAddressAsURL(serverAddress string) (string, error) {
-	// First, try to parse as URL to see if it's already valid
+	// First, try to parse as URL to see if it's already valid.
+	// "host:port" parses with the host as scheme, so require "://" and a host.
 	parsedURL, err := url.Parse(serverAddress)
-	if err == nil && parsedURL.Scheme != "" {
+	if err == nil && strings.Contains(serverAddress, "://") && parsedURL.Host != "" {
 		// Already a valid URL
 		return serverAddress, nil
 	}

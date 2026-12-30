@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
@@ -140,17 +141,26 @@ func TestIsRunningAfterInit(t *testing.T) {
 	}
 }
 
-// SUSPECTED BUG: manager.Start/Stop deadlock (RLock then Lock on the same goroutine),
-// so profilego.Start and profilego.Stop hang once the profiler is initialised.
+// Regression: manager.Start/Stop used to deadlock (RLock then Lock on one goroutine).
 func TestStartStopAfterInit(t *testing.T) {
-	t.Skip("known bug: ProfilerManager.Start/Stop self-deadlock")
-
 	resetGlobals(t)
 	initBackend(t, core.PprofBackend)
-	if err := Stop(t.Context()); err != nil || IsRunning() {
-		t.Fatalf("Stop: err=%v running=%v", err, IsRunning())
-	}
-	if err := Start(); err != nil || !IsRunning() {
-		t.Fatalf("Start: err=%v running=%v", err, IsRunning())
+	// Start leaves the process-wide CPU profile running; release it for later tests.
+	t.Cleanup(func() { _ = Stop(context.Background()) })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := Stop(t.Context()); err != nil || IsRunning() {
+			t.Errorf("Stop: err=%v running=%v", err, IsRunning())
+			return
+		}
+		if err := Start(); err != nil || !IsRunning() {
+			t.Errorf("Start: err=%v running=%v", err, IsRunning())
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start/Stop deadlocked")
 	}
 }
