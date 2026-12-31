@@ -33,6 +33,10 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      # The framework examples are a separate module, so ./... does not cover them.
+      - name: Vet framework examples
+        run: cd examples/frameworks && go vet ./...
+
       - name: Wait for Pyroscope
         # Pyroscope reports ready only about 30 s after it starts.
         run: curl --silent --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:14040/ready

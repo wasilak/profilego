@@ -157,6 +157,16 @@ newConfig.MemoryLimitMB = 100
 // and return an error if the limit would be exceeded
 ```
 
+## Web frameworks
+
+`profilego.HTTPMiddleware(route)` tags the samples of every request with its route and method, so a flame graph can be split by endpoint. See [docs/FRAMEWORKS.md](docs/FRAMEWORKS.md) and the runnable examples for gin, echo, chi, gorilla/mux and fiber in [`examples/frameworks`](examples/frameworks).
+
+```go
+handler := profilego.HTTPMiddleware(func(*http.Request) string { return "/users/{id}" })(usersHandler)
+```
+
+Use `TagWrapper` to tag a part of a handler. `AddTag` is deprecated: with Pyroscope it tags nothing that runs after it.
+
 ## Security Features
 
 TLS support is available for secure communication:

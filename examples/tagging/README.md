@@ -17,9 +17,8 @@ go run ./examples/tagging
 
 1. Creates a context for the profiler
 2. Initializes profilego with the context
-3. Adds simple tags using `AddTag()`
-4. Executes code with contextual tags using `TagWrapper()`
-5. Retrieves and uses the profiler context
+3. Executes code with contextual tags using `TagWrapper()`
+4. Retrieves and uses the profiler context
 
 ## Code Structure
 
@@ -33,11 +32,8 @@ profilego.InitWithConfig(ctx, cfg)
 // 3. Get profiler context for use in handlers
 profilerCtx := profilego.Context()
 
-// 4. Add a simple tag
-profilego.AddTag("request_id", "12345")
-
-// 5. Execute code with tags (pass nil to use profiler context)
-profilego.TagWrapper(nil, "route", "api_converter", func() error {
+// 4. Execute code with tags (pass nil to use profiler context)
+profilego.TagWrapper(nil, "route", "api_converter", func(ctx context.Context) error {
     // This code runs with the "route" tag set to "api_converter"
     return nil
 })

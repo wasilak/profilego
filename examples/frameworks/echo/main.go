@@ -12,32 +12,14 @@ import (
 	"github.com/wasilak/profilego/core"
 )
 
-// ProfilingMiddleware adds profiling tags to each request
+// ProfilingMiddleware tags every request with its route. Echo matches the route before the
+// middleware added with e.Use runs, so c.Path() is the template ("/users/:user_id").
 func ProfilingMiddleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			// Extract request info for tags
-			route := c.Path()
-			method := c.Request().Method
-
-			// Add tags to the current request context
-			if err := profilego.AddTag("http_method", method); err != nil {
-				// Log but don't fail
-				log.Printf("failed to add tag: %v", err)
-			}
-
-			// Use TagWrapper to wrap the entire handler execution
-			// Pass nil to use the profiler context automatically
-			return profilego.TagWrapper(
-				nil,
-				"route",
-				route,
-				func(ctx context.Context) error {
-					// Execute the actual handler
-					// ctx is the profiler context passed automatically
-					return next(c)
-				},
-			)
+			return profilego.TagWrapper(nil, "route", c.Path(), func(context.Context) error {
+				return next(c)
+			})
 		}
 	}
 }
@@ -45,11 +27,6 @@ func ProfilingMiddleware() echo.MiddlewareFunc {
 // UserHandler demonstrates tagging within a handler
 func UserHandler(c *echo.Context) error {
 	userID := c.Param("user_id")
-
-	// Additional tag for this specific handler
-	if err := profilego.AddTag("user_id", userID); err != nil {
-		log.Printf("failed to add tag: %v", err)
-	}
 
 	return c.JSON(http.StatusOK, map[string]string{
 		"user_id": userID,
@@ -68,11 +45,6 @@ func ConvertHandler(c *echo.Context) error {
 		"conversion_type",
 		conversionType,
 		func(ctx context.Context) error {
-			// Simulate some work
-			if err := profilego.AddTag("status", "processing"); err != nil {
-				log.Printf("failed to add tag: %v", err)
-			}
-
 			// In a real app, this would do actual conversion work
 			return c.JSON(http.StatusOK, map[string]string{
 				"type":   conversionType,

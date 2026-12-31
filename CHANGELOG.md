@@ -1,0 +1,10 @@
+# Changelog
+
+## v1.8.0
+
+- Add `HTTPMiddleware`: tags request samples with `route` and `http_method` (net/http).
+- Add runnable examples for gin, echo, chi, gorilla/mux and fiber in `examples/frameworks`. They are a separate Go module, so profilego no longer requires echo.
+- Add `docs/FRAMEWORKS.md`.
+- Deprecate `AddTag`: with Pyroscope it applied the tag around an empty function, so nothing that ran later was tagged. Use `TagWrapper` or `HTTPMiddleware`.
+
+Earlier versions: see the [GitHub releases](https://github.com/wasilak/profilego/releases).

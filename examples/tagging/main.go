@@ -32,11 +32,6 @@ func main() {
 	}
 	defer profilego.Stop()
 
-	// Add tags to the profiling context using the new API
-	if err := profilego.AddTag("request_id", "12345"); err != nil {
-		log.Fatalf("failed to add tag: %v", err)
-	}
-
 	// Use TagWrapper to execute code with additional tags
 	// Can pass nil to use the profiler context automatically
 	if err := profilego.TagWrapper(nil, "route", "api_converter", func(ctx context.Context) error {
