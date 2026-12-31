@@ -201,8 +201,12 @@ func Start() error {
 	return errors.New("profiler not initialized")
 }
 
-// AddTag adds a key-value pair tag to the current profiling context
-// This is a no-op for pprof backend as it doesn't support runtime tagging
+// AddTag does not tag later work. Pyroscope labels exist only while a function runs
+// (pprof.Do), and AddTag applies them around an empty function, so nothing that runs after
+// it is tagged. With the pprof backend it does nothing as well. It only reports whether a
+// profiler is running.
+//
+// Deprecated: use TagWrapper, or HTTPMiddleware for HTTP handlers.
 func AddTag(key, value string) error {
 	tagger := currentTagger()
 	if tagger == nil {

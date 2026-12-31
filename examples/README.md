@@ -12,6 +12,9 @@ examples/
 │   └── basic.go
 ├── advanced/        # Advanced current API usage
 │   └── advanced.go
+├── tagging/         # Tagging with TagWrapper
+├── otel_integration/
+├── frameworks/      # gin, echo, chi, gorilla/mux, fiber (separate Go module)
 └── README.md        # This file
 ```
 
