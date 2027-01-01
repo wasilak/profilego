@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add modules `github.com/wasilak/profilego/middleware/{gin,echo,fiber}`: ready request tagging for gin, Echo v5 and Fiber v3, released with tags `middleware/<name>/vX.Y.Z`. The core module is unchanged.
+- The release workflow no longer marks nested module tags as the latest release.
+
 ## v1.8.0
 
 - Add `HTTPMiddleware`: tags request samples with `route` and `http_method` (net/http).

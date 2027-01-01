@@ -159,7 +159,7 @@ newConfig.MemoryLimitMB = 100
 
 ## Web frameworks
 
-`profilego.HTTPMiddleware(route)` tags the samples of every request with its route and method, so a flame graph can be split by endpoint. See [docs/FRAMEWORKS.md](docs/FRAMEWORKS.md) and the runnable examples for gin, echo, chi, gorilla/mux and fiber in [`examples/frameworks`](examples/frameworks).
+`profilego.HTTPMiddleware(route)` tags the samples of every request with its route and method, so a flame graph can be split by endpoint. Ready adapters for gin, Echo v5 and Fiber v3 are in `middleware/`. See [docs/FRAMEWORKS.md](docs/FRAMEWORKS.md) and the runnable examples for gin, echo, chi, gorilla/mux and fiber in [`examples/frameworks`](examples/frameworks).
 
 ```go
 handler := profilego.HTTPMiddleware(func(*http.Request) string { return "/users/{id}" })(usersHandler)

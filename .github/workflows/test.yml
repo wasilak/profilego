@@ -37,6 +37,13 @@ jobs:
       - name: Vet framework examples
         run: cd examples/frameworks && go vet ./...
 
+      # The adapter modules need no Pyroscope server: the tests only read the labels.
+      - name: Test the framework adapter modules
+        run: |
+          for dir in middleware/echo middleware/gin middleware/fiber; do
+            (cd "$dir" && go vet ./... && go test -race -count=1 -timeout 300s ./...) || exit 1
+          done
+
       - name: Wait for Pyroscope
         # Pyroscope reports ready only about 30 s after it starts.
         run: curl --silent --fail --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:14040/ready

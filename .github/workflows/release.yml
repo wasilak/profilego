@@ -5,6 +5,7 @@ on:
   push:
     tags:
       - 'v*.*.*'
+      - 'middleware/*/v*.*.*'
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
@@ -49,4 +50,6 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
+          # Nested module tags (middleware/<name>/vX.Y.Z) must not take "Latest" from the core module.
+          make_latest: ${{ startsWith(github.ref_name, 'v') }}
           repository: ${{ github.repository }}
