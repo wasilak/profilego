@@ -4,18 +4,42 @@ import (
 	"bytes"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 )
 
 // captureSlog swaps the default slog logger for a buffer-backed one at debug level.
 // slog.Default is process-global, so callers must not use t.Parallel.
-func captureSlog(t *testing.T) *bytes.Buffer {
+//
+// The buffer is safe to read while other goroutines log: a Pyroscope session left running by an
+// earlier test keeps writing through the default logger.
+func captureSlog(t *testing.T) *syncBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	buf := &syncBuffer{}
 	orig := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(orig) })
-	return &buf
+	return buf
+}
+
+// syncBuffer is a bytes.Buffer guarded by a mutex.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
 }
 
 func TestHandleMessage(t *testing.T) {

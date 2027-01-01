@@ -23,8 +23,6 @@ func TestPyroscopeProfilerStopHonoursContext(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	}))
-	t.Cleanup(func() { close(release); srv.Close() })
-
 	p, _ := NewPyroscopeProfiler(config.Config{
 		ApplicationName: "stop-ctx",
 		ServerAddress:   srv.URL,
@@ -33,6 +31,15 @@ func TestPyroscopeProfilerStopHonoursContext(t *testing.T) {
 	if err := p.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// Let the hanging request go and end the session, so that it does not outlive the test and
+	// log into whatever logger a later test installs.
+	t.Cleanup(func() {
+		close(release)
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = p.Stop(stopCtx)
+		srv.Close()
+	})
 	// Queue an upload so that Stop has to talk to the hanging server.
 	go p.profiler.Flush(false)
 	time.Sleep(300 * time.Millisecond)
