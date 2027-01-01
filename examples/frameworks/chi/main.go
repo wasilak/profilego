@@ -24,6 +24,8 @@ func startProfiler() func() {
 		ApplicationName: "chi-example",
 		ServerAddress:   addr,
 		Backend:         core.PyroscopeBackend,
+		// The zero value of InitialState does not start the profiler.
+		InitialState: core.ProfilingEnabled,
 	}); err != nil {
 		log.Fatalf("profiler: %v", err)
 	}
