@@ -1,7 +1,6 @@
 package profiler
 
 import (
-	"bytes"
 	"io"
 	"log"
 	"log/slog"
@@ -117,10 +116,27 @@ func TestFormatServerAddressAsURL(t *testing.T) {
 }
 
 func TestPyroscopeLogger(t *testing.T) {
-	var buf bytes.Buffer
+	var buf syncBuffer
 	orig := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	// A pyroscope session that an earlier test left running logs through the default logger
+	// while this test reads the buffer. The goroutine stands in for it and keeps that covered.
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				pyroscopeLogger{}.Debugf("background")
+			}
+		}
+	}()
+	t.Cleanup(func() { close(stop); <-done })
 
 	l := pyroscopeLogger{}
 	if got := l.handleMessage("  hello: world "); got != "profilego - hello: world" {
