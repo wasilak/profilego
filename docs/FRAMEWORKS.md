@@ -10,12 +10,36 @@ That decides how to use it per router:
 
 | Framework | Route known before the middleware? | What to do | Example |
 | --- | --- | --- | --- |
-| gin | yes (`c.FullPath()`) | middleware with `Use` | [`gin`](../examples/frameworks/gin) |
-| echo | yes (`c.Path()`) | middleware with `Use` | [`echo`](../examples/frameworks/echo) |
+| gin | yes (`c.FullPath()`) | middleware with `Use`, ready in `middleware/gin` | [`gin`](../examples/frameworks/gin) |
+| echo v5 | yes (`c.Path()`) | middleware with `Use`, ready in `middleware/echo` | [`echo`](../examples/frameworks/echo) |
 | chi | no, not for top-level `Use` | `r.With(tag("/users/{id}"))` per route | [`chi`](../examples/frameworks/chi) |
 | gorilla/mux | per route | wrap the handler with a fixed pattern | [`gorilla`](../examples/frameworks/gorilla) |
+| fiber v3 | no, not for `app.Use` | `fiberprofile.Tag()` in front of the handler of each route, ready in `middleware/fiber` | |
 | fiber v2 | no `net/http` request | `TagWrapper` in a handler in front of the route | [`fiber`](../examples/frameworks/fiber) |
 | net/http | `ServeMux` fills `r.Pattern` only after routing | wrap the handlers of single routes | |
+
+## Ready adapters
+
+gin, echo v5 and fiber v3 have adapters in their own modules, so profilego does not depend on a framework:
+
+```sh
+go get github.com/wasilak/profilego/middleware/gin    # ginprofile.Middleware()
+go get github.com/wasilak/profilego/middleware/echo   # echoprofile.Middleware()
+go get github.com/wasilak/profilego/middleware/fiber  # fiberprofile.Tag()
+```
+
+```go
+r := gin.New()
+r.Use(ginprofile.Middleware())
+
+e := echo.New()
+e.Use(echoprofile.Middleware())
+
+app := fiber.New()
+app.Get("/users/:id", fiberprofile.Tag(), usersHandler) // per route: Fiber has not matched the route in app.Use
+```
+
+The route is the framework's registered path (`/users/:id`). A request without a route is tagged `unmatched`.
 
 Run an example (a Pyroscope server on `localhost:4040`, or set `PYROSCOPE_ADDR`):
 
