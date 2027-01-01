@@ -100,7 +100,7 @@ func TestInitWithConfigContext(t *testing.T) {
 		resetGlobals(t)
 		type ctxKey struct{}
 		in := context.WithValue(t.Context(), ctxKey{}, 1)
-		got, err := InitWithConfig(in, config.Config{ApplicationName: "app", Backend: core.PprofBackend})
+		got, err := InitWithConfig(in, config.Config{ApplicationName: "app", Backend: core.PprofBackend, InitialState: core.ProfilingDisabled})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +112,7 @@ func TestInitWithConfigContext(t *testing.T) {
 	t.Run("nil context falls back to Background", func(t *testing.T) {
 		resetGlobals(t)
 		//nolint:staticcheck // nil context is documented behaviour
-		got, err := InitWithConfig(nil, config.Config{ApplicationName: "app", Backend: core.PprofBackend})
+		got, err := InitWithConfig(nil, config.Config{ApplicationName: "app", Backend: core.PprofBackend, InitialState: core.ProfilingDisabled})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -141,7 +141,7 @@ func TestStateWithoutInit(t *testing.T) {
 
 func TestIsRunningAfterInit(t *testing.T) {
 	resetGlobals(t)
-	// InitialState is zero (not "enabled"), so no real profiling starts.
+	// initBackend sets InitialState to disabled, so no real profiling starts.
 	initBackend(t, core.PprofBackend)
 	if !IsRunning() {
 		t.Error("manager reports running after Init")
@@ -257,7 +257,7 @@ func TestStopDoesNotReplaceContext(t *testing.T) {
 	resetGlobals(t)
 
 	initCtx := context.WithValue(t.Context(), ctxKey{}, "init")
-	if _, err := InitWithConfig(initCtx, config.Config{ApplicationName: "ctx-app", Backend: core.PprofBackend}); err != nil {
+	if _, err := InitWithConfig(initCtx, config.Config{ApplicationName: "ctx-app", Backend: core.PprofBackend, InitialState: core.ProfilingDisabled}); err != nil {
 		t.Fatal(err)
 	}
 
