@@ -4,6 +4,7 @@
 
 - Add modules `github.com/wasilak/profilego/middleware/{gin,echo,fiber}`: ready request tagging for gin, Echo v5 and Fiber v3, released with tags `middleware/<name>/vX.Y.Z`. The core module is unchanged.
 - The release workflow no longer marks nested module tags as the latest release.
+- The gin, echo and fiber examples use the adapters; the fiber example moves to Fiber v3. The echo example now keeps the route tag on nested `TagWrapper` work.
 
 ## v1.8.0
 

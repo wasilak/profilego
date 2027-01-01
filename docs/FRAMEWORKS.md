@@ -14,8 +14,8 @@ That decides how to use it per router:
 | echo v5 | yes (`c.Path()`) | middleware with `Use`, ready in `middleware/echo` | [`echo`](../examples/frameworks/echo) |
 | chi | no, not for top-level `Use` | `r.With(tag("/users/{id}"))` per route | [`chi`](../examples/frameworks/chi) |
 | gorilla/mux | per route | wrap the handler with a fixed pattern | [`gorilla`](../examples/frameworks/gorilla) |
-| fiber v3 | no, not for `app.Use` | `fiberprofile.Tag()` in front of the handler of each route, ready in `middleware/fiber` | |
-| fiber v2 | no `net/http` request | `TagWrapper` in a handler in front of the route | [`fiber`](../examples/frameworks/fiber) |
+| fiber v3 | no, not for `app.Use` | `fiberprofile.Tag()` in front of the handler of each route, ready in `middleware/fiber` | [`fiber`](../examples/frameworks/fiber) |
+| fiber v2 | no `net/http` request | `TagWrapper` in a handler in front of the route, as `fiberprofile.Tag` does | |
 | net/http | `ServeMux` fills `r.Pattern` only after routing | wrap the handlers of single routes | |
 
 ## Ready adapters

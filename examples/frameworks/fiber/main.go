@@ -1,4 +1,5 @@
-// fiber v2: fasthttp has no net/http request, so tag with TagWrapper. Run it with: go run ./fiber
+// fiber v3: tag every request with its route and method using the fiberprofile adapter.
+// Run it with: go run ./fiber
 package main
 
 import (
@@ -6,10 +7,11 @@ import (
 	"log"
 	"os"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v3"
 	"github.com/wasilak/profilego"
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
+	fiberprofile "github.com/wasilak/profilego/middleware/fiber"
 )
 
 func startProfiler() func() {
@@ -30,24 +32,13 @@ func startProfiler() func() {
 	return func() { _ = profilego.Stop() }
 }
 
-// tagRoute tags the work of one route. Register it in front of the handler of that route.
-// TagWrapper returns an error without running the function when no profiler runs, so this
-// example starts the profiler first. Keep that order in your service.
-func tagRoute(pattern string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		return profilego.TagWrapper(c.UserContext(), "route", pattern, func(ctx context.Context) error {
-			c.SetUserContext(ctx) // carries the labels
-			return c.Next()
-		})
-	}
-}
-
 func main() {
 	stop := startProfiler()
 	defer stop()
 
 	app := fiber.New()
-	app.Get("/users/:id", tagRoute("/users/:id"), func(c *fiber.Ctx) error {
+	// Fiber matches routes in order, so the tag goes in front of the handler of each route.
+	app.Get("/users/:id", fiberprofile.Tag(), func(c fiber.Ctx) error {
 		return c.SendString("user " + c.Params("id"))
 	})
 

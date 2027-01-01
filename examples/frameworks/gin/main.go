@@ -1,4 +1,5 @@
-// gin: tag every request with its route. Run it with: go run ./gin
+// gin: tag every request with its route and method using the ginprofile adapter.
+// Run it with: go run ./gin
 package main
 
 import (
@@ -11,6 +12,7 @@ import (
 	"github.com/wasilak/profilego"
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
+	ginprofile "github.com/wasilak/profilego/middleware/gin"
 )
 
 func startProfiler() func() {
@@ -31,23 +33,12 @@ func startProfiler() func() {
 	return func() { _ = profilego.Stop() }
 }
 
-// gin matches the route before the middleware added with Use runs, so c.FullPath() is the
-// template ("/users/:id") and "" for an unmatched request.
-func tagRoute(c *gin.Context) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c.Request = r // carries the labels
-		c.Next()
-	})
-
-	profilego.HTTPMiddleware(func(*http.Request) string { return c.FullPath() })(handler).ServeHTTP(c.Writer, c.Request)
-}
-
 func main() {
 	stop := startProfiler()
 	defer stop()
 
 	r := gin.New()
-	r.Use(gin.Recovery(), tagRoute)
+	r.Use(gin.Recovery(), ginprofile.Middleware())
 	r.GET("/users/:id", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"id": c.Param("id")}) })
 
 	log.Fatal(r.Run(":8080"))

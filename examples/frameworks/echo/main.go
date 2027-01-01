@@ -10,19 +10,8 @@ import (
 	"github.com/wasilak/profilego"
 	"github.com/wasilak/profilego/config"
 	"github.com/wasilak/profilego/core"
+	echoprofile "github.com/wasilak/profilego/middleware/echo"
 )
-
-// ProfilingMiddleware tags every request with its route. Echo matches the route before the
-// middleware added with e.Use runs, so c.Path() is the template ("/users/:user_id").
-func ProfilingMiddleware() echo.MiddlewareFunc {
-	return func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c *echo.Context) error {
-			return profilego.TagWrapper(nil, "route", c.Path(), func(context.Context) error {
-				return next(c)
-			})
-		}
-	}
-}
 
 // UserHandler demonstrates tagging within a handler
 func UserHandler(c *echo.Context) error {
@@ -39,9 +28,9 @@ func ConvertHandler(c *echo.Context) error {
 	conversionType := c.QueryParam("type")
 
 	// Wrap the conversion logic with tags
-	// Pass nil to use the profiler context automatically
+	// Pass the request context, so the route and method tags stay on the work inside
 	return profilego.TagWrapper(
-		nil,
+		c.Request().Context(),
 		"conversion_type",
 		conversionType,
 		func(ctx context.Context) error {
@@ -89,7 +78,7 @@ func main() {
 
 	// Add profiling middleware - this wraps all routes
 	// All requests will be tagged with route and http_method
-	e.Use(ProfilingMiddleware())
+	e.Use(echoprofile.Middleware())
 
 	// Routes
 	e.GET("/users/:user_id", UserHandler)
