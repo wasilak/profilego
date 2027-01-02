@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Add modules `github.com/wasilak/profilego/middleware/{gin,echo,fiber}`: ready request tagging for gin, Echo v5 and Fiber v3, released with tags `middleware/<name>/vX.Y.Z`. The core module is unchanged.
+- **Behaviour change:** an unset `InitialState` now means `enabled`, and the manager logs a warning. Before, the zero value left the profiler stopped without a sign, so a service that only forgot the field never sent a profile. Callers that relied on the zero value to keep profiling off must set `InitialState: core.ProfilingDisabled`.
+- Add modules `github.com/wasilak/profilego/middleware/{gin,echo,fiber}`: ready request tagging for gin, Echo v5 and Fiber v3, released with tags `middleware/<name>/vX.Y.Z`. The core module gets no framework dependency.
 - The release workflow no longer marks nested module tags as the latest release.
 - The gin, echo and fiber examples use the adapters; the fiber example moves to Fiber v3. The echo example now keeps the route tag on nested `TagWrapper` work.
 - Fix the framework examples: they did not set `InitialState`, whose zero value does not start the profiler, so they never sent profiles.

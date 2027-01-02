@@ -121,7 +121,7 @@ The library provides extensive configuration options:
 - `ServerAddress`: Address of the profiling server
 - `Tags`: Key-value pairs for tagging profile data
 - `ProfileTypes`: Types of profiles to collect (CPU, memory, goroutines, etc.)
-- `InitialState`: Whether profiling starts enabled or disabled
+- `InitialState`: Whether profiling starts enabled or disabled. Unset means enabled, with a logged warning
 - `MemoryLimitMB`: Refuse to start profiling when the process already uses more than this many MB of live heap (`MemStats.HeapAlloc`; memory the program already freed does not count). 0 means no limit. Nothing is defaulted for you: the pprof and Pyroscope backends use the config exactly as given
 - `LogLevel`: Logging level
 - `Timeout`: Timeout for profiler operations

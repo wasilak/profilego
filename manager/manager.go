@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 
 	"github.com/wasilak/profilego/config"
@@ -20,7 +21,16 @@ type ProfilerManager struct {
 }
 
 // NewProfilerManager creates a new profiler manager
+//
+// An unset InitialState means enabled, with a warning: the zero value used to leave the profiler
+// stopped without any sign, so a service that only forgot the field never sent a profile.
 func NewProfilerManager(cfg config.Config) *ProfilerManager {
+	if cfg.InitialState == "" {
+		cfg.InitialState = core.ProfilingEnabled
+		slog.Warn("profilego: InitialState is not set, so profiling starts enabled; set it to enabled or disabled to silence this warning",
+			"application", cfg.ApplicationName)
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 
 	return &ProfilerManager{

@@ -52,7 +52,7 @@ func main() {
 		ApplicationName: "echo-integration-example",
 		ServerAddress:   "localhost:4040", // Pyroscope server
 		Backend:         core.PyroscopeBackend,
-		// The zero value of InitialState does not start the profiler.
+		// Set explicitly; an unset InitialState means enabled and logs a warning.
 		InitialState: core.ProfilingEnabled,
 		Tags: map[string]string{
 			"service": "api-server",

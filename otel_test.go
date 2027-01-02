@@ -70,7 +70,10 @@ func wrapDepth(t *testing.T, tp trace.TracerProvider, base *depthProvider) int {
 func initBackend(t *testing.T, backend core.BackendType, mutate ...func(*config.Config)) {
 	t.Helper()
 	t.Chdir(t.TempDir()) // the pprof backend writes <app>_cpu.pprof into the working directory
-	cfg := config.Config{ApplicationName: "otel-app", Backend: backend}
+	// Disabled: these tests exercise tagging and wrapping, not a real profiling session. An unset
+	// state means enabled, and the process-wide CPU profile of an enabled pprof backend would leak
+	// into the next test.
+	cfg := config.Config{ApplicationName: "otel-app", Backend: backend, InitialState: core.ProfilingDisabled}
 	if backend == core.PyroscopeBackend {
 		cfg.ServerAddress = "localhost:4040"
 	}
@@ -218,6 +221,7 @@ func TestOTelTracerProviderInConfig(t *testing.T) {
 			ApplicationName:    "otel-app",
 			Backend:            core.PyroscopeBackend,
 			ServerAddress:      "localhost:4040",
+			InitialState:       core.ProfilingDisabled,
 			OTelTracerProvider: "not-a-tracer-provider",
 		})
 		if err == nil {

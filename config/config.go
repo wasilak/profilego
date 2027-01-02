@@ -25,7 +25,8 @@ type Config struct {
 	// ProfileTypes specifies which profile types to collect
 	ProfileTypes []core.ProfileType `json:"profile_types" env:"PROFILEGO_PROFILE_TYPES"`
 
-	// InitialState specifies whether profiling starts enabled or disabled
+	// InitialState specifies whether profiling starts enabled or disabled.
+	// Unset means enabled, and the manager logs a warning; set it explicitly to avoid that.
 	InitialState core.ProfilingState `json:"initial_state" env:"PROFILEGO_INITIAL_STATE"`
 
 	// MemoryLimitMB specifies the maximum memory usage in MB. Start compares it with the live
